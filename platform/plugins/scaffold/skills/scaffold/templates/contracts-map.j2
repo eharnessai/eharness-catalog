@@ -1,0 +1,60 @@
+<!-- scaffold: generated v{{ scaffold_version }} from contracts-map.j2; ручные правки обнаруживаются на update -->
+
+# Contracts map — {{ meta.name }}
+{% if contracts_map_mode == "pointer" %}
+
+Указатель, не второй индекс: контракты уже индексирует карта документации
+клиента — веди их там.
+
+{% for contract in contracts %}
+- `{{ contract.path }}` — {{ contract.domain }}.
+{% else %}
+- _none registered_
+{% endfor %}
+{% else %}
+
+Contract docs index: path, domain, status. Format: {{ conventions.contracts_format }};
+ADR style: {{ conventions.adr_style }}.
+{% if scan_contracts_dir %}
+Scan evidence: {{ scan_contracts_dir.count }} file(s) under `{{ scan_contracts_dir.evidence }}`.
+{% endif %}
+
+| Path | Domain | Status |
+|---|---|---|
+{% for contract in contracts %}
+| `{{ contract.path }}` | {{ contract.domain }} | {{ contract.status }} |
+{% else %}
+| _none registered_ | | |
+{% endfor %}
+{% if contracts_inventory is defined and contracts_inventory is not none %}
+
+## Машинные контракты
+
+Инвентаризация контрактных артефактов в поддержанном scope (OpenAPI/Swagger
+с поддержанными именами, protobuf, GraphQL SDL, JSON Schema, Postman
+Collections), выполненная сканером (analyzer v{{ contracts_analyzer_version }}). Поиск по
+прикладному коду не выполняется; «Проверка ссылок» — только локальная
+разрешимость ссылок, не соответствие реализации. Записи `json-schema` —
+схемы ДАННЫХ, не endpoint'ы: сама по себе схема данных не определяет endpoint.
+Записи `postman` — коллекции ПРИМЕРОВ, не нормативный контракт: примеры
+запросов не задают полную нормативную поверхность API.
+Диагностика — построчно в таблице; полный
+отчёт прогона сканера — в отчёте скилла.
+
+| Kind | Path | Parse | Проверка ссылок | Detail | Diagnostics | sha256 |
+|---|---|---|---|---|---|---|
+{% for c in contracts_inventory %}
+{% if c.kind == "inventory" %}
+> ⚠ {{ c.detail }}
+
+{% else %}
+| {{ c.kind }} | `{{ c.path }}` | {{ c.parse_status }} | {{ c.refs_status }} | {{ c.detail }} | {{ c.diagnostics | join("; ") }} | {{ c.sha256 }} |
+{% endif %}
+{% else %}
+`contract_not_found` — контрактные артефакты не найдены в поддержанном scope.
+Это не означает отсутствие API: опубликуй спецификацию (OpenAPI/protobuf/GraphQL)
+рядом с сервисом и перегенерируй карту. Эвристическая экстракция из кода
+политикой адаптера запрещена.
+{% endfor %}
+{% endif %}
+{% endif %}

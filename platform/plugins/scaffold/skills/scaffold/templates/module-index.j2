@@ -1,0 +1,27 @@
+<!-- scaffold: generated v{{ scaffold_version }} from module-index.j2; ручные правки обнаруживаются на update -->
+
+# Module index — {{ meta.name }}
+
+| Path | Kind | Boundaries | Куда добавлять новое |
+|---|---|---|---|
+{% for module in modules %}
+| `{{ module.path }}` | {{ module.kind }} | {{ module.boundary }} | {{ module.add_new_to | default('—', true) }} |
+{% endfor %}
+{% if forbidden_zones %}
+
+## Forbidden zones
+
+{% for zone in forbidden_zones %}
+- `{{ zone.path }}` — {{ zone.rule }}
+{% endfor %}
+{% endif %}
+{% if skip %}
+
+## Skipped by human decision
+
+Not scanned, not generated:
+
+{% for zone in skip %}
+- `{{ zone }}`
+{% endfor %}
+{% endif %}

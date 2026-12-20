@@ -1,0 +1,24 @@
+<!-- scaffold: generated v{{ scaffold_version }} from testing.j2; ручные правки обнаруживаются на update -->
+
+# Testing — {{ meta.name }}
+
+Запускай минимальные релевантные проверки: ближайший к изменению тест-набор,
+не весь CI. Полный прогон — перед сдачей.
+
+Основная команда: `{{ stack.commands.test }}`.
+{% if testing_levels %}
+
+## Уровни и команды
+
+| Уровень | Команда | Окружение | Что покрывает |
+|---|---|---|---|
+{% for level in testing_levels %}| {{ level.name }} | `{{ level.command }}` | {{ level.env }} | {{ level.covers }} |
+{% endfor %}{% endif %}{% if testing_baseline %}
+
+## Baseline падений
+
+Подтверждённые known-fail фиксируются здесь, не в чате. Новое падение
+**не считается** baseline: сообщи команду, тест и окружение — не чинить
+вне scope задачи.
+
+{% for item in testing_baseline %}- {{ item.test }}{% if item.command %} -> `{{ item.command }}`{% endif %}{% if item.environment %} -> {{ item.environment }}{% endif %} -> {{ item.cause }}{% if item.workaround %} -> обход: {{ item.workaround }}{% endif %}{% if item.status %} -> {{ item.status }}{% endif %}{{ "\n" }}{% endfor %}{% endif %}

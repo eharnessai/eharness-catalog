@@ -1,0 +1,32 @@
+<!-- scaffold: generated v{{ scaffold_version }} from workflow.j2; ручные правки обнаруживаются на update -->
+
+# Workflow — {{ meta.name }}
+{% if workflow_stages %}
+
+## Конвейер
+
+| Этап | Скилл | Артефакт | Когда пропускать |
+|---|---|---|---|
+{% for stage in workflow_stages %}| {{ stage.name }} | {{ stage.skill }} | {{ stage.artifact }} | {{ stage.skip_when }} |
+{% endfor %}
+
+Этап пропускается явно: в задаче указано, почему этап пропущен, — не молча.
+{% endif %}
+{% if commit_style or artifact_policy %}
+
+## Фиксация результата
+
+{% if commit_style %}
+Конвенция коммитов: {{ commit_style }}
+{% endif %}{% if artifact_policy %}
+Результат задачи фиксируется:
+{% for rule in artifact_policy %}
+- {{ rule }}
+{% endfor %}{% endif %}{% endif %}
+{% if workflow_lifecycle %}
+
+## Жизненный цикл артефактов
+
+{% for line in workflow_lifecycle %}
+- {{ line }}
+{% endfor %}{% endif %}

@@ -1,0 +1,1869 @@
+# scaffold: generated v{{ scaffold_version }} from check-scaffold.py.j2; ручные правки обнаруживаются на update
+"""CI-проверка сгенерированного слоя скаффолдинга (T15).
+
+Генерируется скиллом scaffold, руками не править — правка обнаружится
+сравнением sha256 с манифестом. Проверяет семь вещей:
+
+1. ссылки навигации из AGENTS.md / .scaffold/navigation-snippet.md ведут
+   на существующие файлы или каталоги (секции `## Navigation` и `## Skills`;
+   markdown-ссылки и пункт-строки «- `path` — …»; prose и упоминания в тексте
+   не проверяются — рукописная навигация не даёт ложных FAIL);
+2. команды профиля (stack.commands.*) резолвятся: одиночный токен — бинарь
+   в PATH; `make target` — таргет ищется в Makefile (если Makefile есть,
+   иначе проверяется сам бинарь make);
+3. sha256 каждого файла из манифеста совпадает с записью — не совпал =
+   «правлен руками» (скрипт только репортит, ничего не чинит);
+4. целостность реестра evidence (при `process.claims_require_evidence`):
+   log_path существует, CONFIRMED-запись имеет exit_code и input_version,
+   input_version с отпечатком коммита не отстаёт от HEAD;
+5. сниппеты харнессов (`.scaffold/harness/<harness>.md`) сверены с
+   конфигами: обязательность задаёт `harness_enforcement` профиля,
+   сравниваются только управляемые значения из сниппета; конфиг парсится
+   как строгий JSON. Совпадение сниппета подтверждает конфигурацию,
+   а не фактическое поведение харнесса;
+6. режим `--admit` (conduct): PreToolUse-хук claude-code перед Edit/Write.
+   Запуск разрешён только по карточке задачи в RUNNING в её `write_scope`;
+   запретные зоны, ввод статусов RUNNING/ACCEPTED и переходы статуса вне
+   agent_transitions агентом закрыты; IR, которого нет в манифесте, —
+   conduct выключен, живой IR сверяется с манифестом. CI-проверки в этом
+   режиме не запускаются;
+7. conduct-аудит постфактум (`check_conduct`, спека §9): целостность IR
+   (хеш с манифестом, закрытые словари source/effect/tool/механизм, четыре
+   правила ядра), карточки задач (state, пустой write_scope,
+   самозаписанные инциденты), доставка (`git diff` от `input_revision`) и
+   забытый хук при выключенном conduct (stale_hook). Каждый инцидент —
+   строка `INCIDENT <ключ>: …` в списке провалов; при наличии IR печатается
+   итоговая строка `conduct: карточек=N активных=K инцидентов=M`.
+   Фрагмент `stage_gates` сниппета claude-code сверяется в check_snippets
+   (конфига нет — предупреждение, не совпал — провал `conduct.snippet`).
+
+Границы: только stdlib, только локальные файлы, без сети; контент репы —
+данные для проверки, ничего из репы не исполняется. Непарсимое/опасное
+(структуры вне диалекта safe_dump, пути за пределами репы) — громкий FAIL
+с внятным сообщением, не тихий пропуск проверки. Запуск из корня репы:
+
+    python3 -I {{ check_script_path }} [--local]
+
+`--local` дополнительно читает пользовательские конфиги (профиль DSH
+`~/.dsh/profiles/*/cordis.patch.yml`); без него репозиторный CI не
+заявляет, что проверил настройки рабочих станций.
+
+Exit code: 0 — все проверки зелёные, 1 — есть проваленные (каждая
+проваленная проверка напечатана человекочитаемой строкой). В режиме
+`--admit`: 0 — вызов инструмента не блокируется, 2 — отклонён
+(четыре строки в stderr).
+"""
+
+import hashlib
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+AGENTS_MD = ROOT / {{ agents_md_path | tojson }}
+PROFILE = ROOT / {{ profile_path | tojson }}
+MANIFEST = ROOT / {{ manifest_path | tojson }}
+NAV_SNIPPET = ROOT / {{ nav_snippet_path | tojson }}
+MAKEFILE = ROOT / "Makefile"
+
+# Пути харнесс-сниппетов и их репозиторных конфигов — константы скилла
+# (generators.harness), вшитые при рендере: скрипт не импортирует пакет
+# скилла (stdlib-only, `python3 -I`). У dsh репозиторного конфига нет —
+# его конфиг, профиль пользователя, проверяется только с --local.
+CONFIG_PATH = {{ config_path_map | tojson }}
+SNIPPET_DIR = {{ snippet_dir | tojson }}
+# Какие возможности могут появиться в сниппете харнесса (доставка snippet
+# по таблице возможностей + исключение opencode lead_no_write — тот же
+# гейт, что у рендера сниппетов).
+SNIPPET_CAPABILITIES = {{ snippet_capabilities_map | tojson }}
+# Conduct-возможности, рендерящие СВОЙ заголовок-фрагмент в сниппете
+# (спека §7.2). kernel_verdict и subagent_scope живут внутри фрагмента
+# stage_gates и заголовка не создают — по их именам ничего не ищется.
+CONDUCT_SNIPPET_CAPABILITIES = {{ conduct_snippet_capabilities | tojson }}
+
+# Conduct (опт-ин таргет): машинный источник правил агента — IR
+# .scaffold/conduct.runtime.json; режим --admit (хук claude-code) и
+# CI-аудит читают его с диска. Пути канонические (paths.py скилла),
+# версия IR не проверяется здесь — только целостность (спека §8).
+CONDUCT_IR_REL = ".scaffold/conduct.runtime.json"
+CONDUCT_IR = ROOT / CONDUCT_IR_REL
+CONDUCT_IR_SCHEMA = "scaffold-conduct/1"
+SCRIPT_VERSION = "{{ scaffold_version }}"
+# Строка состояния карточки задачи (спека §8): по строкам, multiline.
+STATE_ROW_RE = re.compile(r"^\|\s*state\s*\|\s*([A-Z_]+)\s*\|\s*$", re.MULTILINE)
+# Правила ядра и закрытые словари IR (спека §6.2, §9): и хук, и аудит
+# требуют наличие ядра (fail-closed); аудит дополнительно проверяет
+# принадлежность каждому словарю — правленый IR не сужает регламент.
+CORE_RULE_IDS = (
+    "write.needs_running_card",
+    "write.deny_zone",
+    "card.owner_only_state",
+    "card.scope_frozen",
+)
+IR_RULE_SOURCES = ("core", "profile-override", "harness-default")
+IR_RULE_EFFECTS = ("deny", "ask")
+IR_RULE_TOOLS = ("file-write", "bash")
+IR_MECHANISMS = ("hook", "permission-rule", "prose")
+
+CHECK_TITLES = {
+    "links": "ссылки навигации",
+    "commands": "команды профиля",
+    "manifest": "файлы манифеста",
+    "evidence": "реестр evidence",
+    "snippets": "сниппеты харнессов",
+    "conduct": "Регламент агента (conduct)",
+}
+
+failures = []
+
+# Сколько фрагментов сниппетов реально сверено со значениями конфига:
+# OK-строка не должна заявлять проверку, которой не было (профиль без
+# harnesses / dsh без --local — сравнений ноль).
+snippets_compared = 0
+
+
+def fail(check, message):
+    failures.append((check, message))
+
+
+def _unsafe_rel(path):
+    """Путь, который нельзя статать от корня репы: absolute или с `..`."""
+    return path.startswith("/") or ".." in path.split("/")
+
+
+# ── mini-YAML reader ─────────────────────────────────────────────────────────
+# Скрипт обязан быть stdlib-only (запуск python3 -I в CI), а профиль и
+# манифест пишет yaml.safe_dump — детерминированный ограниченный диалект.
+# Ниже ровно то, что нужно, чтобы его прочитать: вложенные маппинги по
+# отступам, списки словарей, plain/quoted скаляры (включая многострочные кавычковые
+# фолды safe_dump), block-скаляры. Всё, что вне диалекта
+# (flow-style, якоря, незакрытые кавычки), — ProfileParseError, fail loud.
+
+
+class ProfileParseError(ValueError):
+    """Профиль/манифест не читается мини-ридером — проверка падает громко."""
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def _split_kv(stripped):
+    """`key: value` -> (key, value); value None = вложенный блок."""
+    i = stripped.find(":")
+    if i < 0:
+        return None
+    key = stripped[:i].rstrip()
+    if not key or " " in key.strip("`"):
+        return None
+    rest = stripped[i + 1:].strip()
+    return key, (rest or None)
+
+
+def _unquote(value):
+    """Снять кавычки safe_dump: 'a''b' и "a\\"b"."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        inner = value[1:-1]
+        if value[0] == "'":
+            return inner.replace("''", "'")
+        out = []
+        i = 0
+        escapes = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+        while i < len(inner):
+            if inner[i] == "\\" and i + 1 < len(inner):
+                out.append(escapes.get(inner[i + 1], "\\" + inner[i + 1]))
+                i += 2
+            else:
+                out.append(inner[i])
+                i += 1
+        return "".join(out)
+    return value
+
+
+_BLOCK_SCALAR_RE = re.compile(r"^[|>][0-9+-]*$")
+
+
+def _quoted_closed(text, quote):
+    """Закрыт ли quoted-скаляр: `''` внутри single-quoted — экранирование,
+    `\\"` внутри double-quoted — тоже."""
+    i = 1
+    while i < len(text):
+        ch = text[i]
+        if quote == "'" and ch == "'":
+            if i + 1 < len(text) and text[i + 1] == "'":
+                i += 2
+                continue
+            return True
+        if quote == '"' and ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return True
+        i += 1
+    return False
+
+
+def _fold_quoted(text, quote):
+    """Фолдинг содержимого quoted-скаляра по YAML: одиночный перенос —
+    пробел, пустая строка — сохранённый перевод строки."""
+    parts = _unquote(text).split("\n")
+    result = parts[0].strip()
+    for part in parts[1:]:
+        part = part.strip()
+        if part == "":
+            result += "\n"
+        elif result.endswith("\n") or result == "":
+            result += part
+        else:
+            result += " " + part
+    return result
+
+
+def _read_quoted(lines, i, first):
+    """Quoted-скаляр, возможно перенесённый safe_dump на следующие строки
+    (многострочное значение: пустая строка = сохранённый перевод строки).
+    Собирает строки до закрывающей кавычки; не нашли — fail loud."""
+    collected = [first]
+    quote = first[0]
+    joined = first
+    while not _quoted_closed(joined, quote):
+        if i >= len(lines):
+            raise ProfileParseError(
+                "значение в кавычках не закрылось до конца файла"
+            )
+        collected.append(lines[i].strip())
+        joined = "\n".join(collected)
+        i += 1
+    return _fold_quoted(joined, quote), i
+
+
+def _read_folded(lines, i, indent, first):
+    """Plain-скаляр с продолжениями: safe_dump переносит длинные значения
+    глубже отступа ключа; YAML фолдит их в пробел."""
+    parts = [first]
+    while i < len(lines) and lines[i].strip() and _indent(lines[i]) > indent:
+        parts.append(lines[i].strip())
+        i += 1
+    return _unquote(" ".join(parts)), i
+
+
+def _read_block_scalar(lines, i, indent, indicator):
+    """Block-скаляр (`|`/`>` с индикаторами чомпинга/отступа)."""
+    body = []
+    while i < len(lines):
+        raw = lines[i]
+        if raw.strip() and _indent(raw) <= indent:
+            break
+        body.append(raw)
+        i += 1
+    while body and not body[0].strip():
+        body.pop(0)
+    while body and not body[-1].strip():
+        body.pop()
+    content_indent = min((_indent(l) for l in body if l.strip()), default=indent)
+    text = "\n".join(
+        line[content_indent:] if line.strip() else "" for line in body
+    )
+    if indicator.startswith(">"):
+        text = " ".join(part for part in text.split("\n") if part)
+    if not indicator.endswith("-"):
+        text += "\n"
+    return text, i
+
+
+def _mapping_pairs(lines, i, indent):
+    """Пары `key: value` ровно на отступе `indent`, до dedent'а ниже.
+    Вложенные блоки пропускаются (их пары — глубже); flow-style — fail loud."""
+    pairs = {}
+    while i < len(lines):
+        raw = lines[i]
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            i += 1
+            continue
+        cur = _indent(raw)
+        if cur < indent:
+            break
+        if cur > indent:
+            i += 1
+            continue
+        stripped = raw.strip()
+        if stripped.startswith("- "):
+            i += 1
+            continue
+        if stripped[0] in "[{":
+            raise ProfileParseError(
+                f"неподдерживаемый flow-style: {stripped[:40]}"
+            )
+        kv = _split_kv(stripped)
+        if kv is None:
+            i += 1
+            continue
+        key, value = kv
+        i += 1
+        if value is None:
+            continue
+        if _BLOCK_SCALAR_RE.match(value):
+            value, i = _read_block_scalar(lines, i, indent, value)
+        elif value[0] in "'\"":
+            value, i = _read_quoted(lines, i, value)
+        else:
+            value, i = _read_folded(lines, i, indent, value)
+        pairs[key] = value
+    return pairs, i
+
+
+def _yaml_lines(path):
+    try:
+        return path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+
+
+def _profile_commands(path):
+    """stack.commands профиля: dict имя -> команда-строка.
+
+    Бросает ProfileParseError, если профиль не читается, секции stack /
+    stack.commands нет или блок записан вне диалекта мини-ридера
+    (flow-style, якоря) — проверки команд не пропускаются тихо."""
+    lines = _yaml_lines(path)
+    if lines is None:
+        raise ProfileParseError(f"{path.name}: профиль не читается — сначала init")
+    stack_start = None
+    for i, raw in enumerate(lines):
+        if raw.strip() == "stack:" and _indent(raw) == 0:
+            stack_start = i
+            break
+    if stack_start is None:
+        raise ProfileParseError(
+            f"{path.name}: не нашли секцию stack: на верхнем уровне"
+        )
+    for i in range(stack_start + 1, len(lines)):
+        raw = lines[i]
+        if not raw.strip():
+            continue
+        if _indent(raw) == 0:
+            break
+        stripped = raw.strip()
+        kv = _split_kv(stripped)
+        if kv is not None and kv[0] == "commands":
+            if kv[1] is not None:
+                raise ProfileParseError(
+                    f"{path.name}: stack.commands записан вне диалекта "
+                    f"мини-ридера ({stripped[:40]}...) — ожидается block-style"
+                )
+            child_indent = None
+            for j in range(i + 1, len(lines)):
+                if lines[j].strip() and _indent(lines[j]) > _indent(raw):
+                    child_indent = _indent(lines[j])
+                    break
+                if lines[j].strip() and _indent(lines[j]) <= _indent(raw):
+                    break
+            if child_indent is None:
+                raise ProfileParseError(
+                    f"{path.name}: блок stack.commands пуст"
+                )
+            pairs, _ = _mapping_pairs(lines, i + 1, child_indent)
+            return pairs
+    raise ProfileParseError(
+        f"{path.name}: не нашли stack.commands (schema требует build/test)"
+    )
+
+
+def _manifest_entries(path):
+    """files из манифеста: список записей с path/hash (и template).
+
+    None = файл не читается; block-скаляров safe_dump для путей и хешей
+    не пишет, поэтому достаточно однострочных пар."""
+    lines = _yaml_lines(path)
+    if lines is None:
+        return None
+    for i, raw in enumerate(lines):
+        if raw.strip() == "files:" and _indent(raw) == 0:
+            break
+    else:
+        return None
+    entries = []
+    current = None
+    for raw in lines[i + 1:]:
+        if not raw.strip():
+            continue
+        stripped = raw.strip()
+        if _indent(raw) == 0 and not stripped.startswith("- "):
+            break
+        if stripped.startswith("- "):
+            current = {}
+            entries.append(current)
+            stripped = stripped[2:].strip()
+            if not stripped:
+                continue
+        if current is None:
+            continue
+        kv = _split_kv(stripped)
+        if kv is not None and kv[1] is not None:
+            current[kv[0]] = _unquote(kv[1])
+    return entries
+
+
+# ── проверки ─────────────────────────────────────────────────────────────────
+
+
+def _nav_section_links(text):
+    """Обязательные ссылки из секций навигации (`## Navigation`, `## Skills`).
+
+    Толерантность к рукописной навигации (T32, augment-репы): prose под
+    подсекциями рукописного `## Navigation` — не ссылки, и не должен валить
+    проверку. Проверяются ровно два класса кандидатов:
+
+    1. markdown-ссылки `[text](path)` — явная ссылка: не резолвится = FAIL;
+    2. backtick-путь первым токеном пункт-строки ``- `path` `` — формат
+       генератора «- `path` — назначение»: не резолвится = FAIL.
+
+    Остальные backtick-токены строки — проза (упоминания в тексте, ячейки
+    таблиц, шорткаты вида `_index.md`): не проверяются. Пути резолвятся
+    файлом ИЛИ каталогом — рукописные карты ссылаются на каталоги групп
+    (`docs/wiki/decisions/`). Абсолютные пути и `..` отбрасываются — за
+    корень репы не статают. Флаг секции сбрасывается на любом заголовке:
+    подсекции `### ` рукописной навигации не продолжают секцию. Вне секций
+    пути не проверяются — в остальном файле backtick-токены бывают и не
+    путями (команды)."""
+    link_sections = ("## Navigation", "## Skills")
+    in_nav = False
+    found = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            in_nav = line.strip() in link_sections
+            continue
+        if not in_nav:
+            continue
+        candidates = re.findall(r"\]\(([^)\s]+)\)", line)
+        entry = re.match(r"\s*[-*]\s*`([^`]+)`", line)
+        if entry:
+            candidates.append(entry.group(1))
+        for candidate in candidates:
+            candidate = candidate.strip()
+            if candidate.startswith(("#", "http://", "https://")):
+                continue
+            if not re.fullmatch(r"[A-Za-z0-9_./-]+", candidate):
+                continue
+            if _unsafe_rel(candidate):
+                continue
+            if "/" not in candidate and "." not in candidate:
+                continue
+            found.append(candidate)
+    return found
+
+
+def check_nav_links():
+    sources = [p for p in (AGENTS_MD, NAV_SNIPPET) if p.is_file()]
+    for source in sources:
+        seen = set()
+        for link in _nav_section_links(
+            source.read_text(encoding="utf-8", errors="replace")
+        ):
+            if link in seen:
+                continue
+            seen.add(link)
+            if not ((ROOT / link).is_file() or (ROOT / link).is_dir()):
+                fail("links", f"{link}: не существует (ссылка из {source.name})")
+
+
+def check_commands():
+    try:
+        commands = _profile_commands(PROFILE)
+    except ProfileParseError as exc:
+        fail("commands", str(exc))
+        return
+    for name in sorted(commands):
+        command = commands[name]
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            fail("commands", f"stack.commands.{name}: {command!r} — не парсится как команда")
+            continue
+        if not tokens:
+            continue
+        if tokens[0] == "make" and len(tokens) > 1:
+            target = tokens[1]
+            if MAKEFILE.is_file():
+                if target not in _makefile_targets():
+                    fail("commands", f"stack.commands.{name}: 'make {target}' — таргет '{target}' не найден в Makefile")
+            elif not shutil.which("make"):
+                fail("commands", f"stack.commands.{name}: 'make {target}' — Makefile нет и бинарь make не найден в PATH")
+        elif not shutil.which(tokens[0]):
+            fail("commands", f"stack.commands.{name}: {command!r} — исполняемый файл '{tokens[0]}' не найден в PATH")
+
+
+def _makefile_targets():
+    """Имена явных таргетов: строки `target:` без `.`-префикса (`.PHONY`
+    и суффиксные правила не считаются)."""
+    targets = set()
+    for line in MAKEFILE.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.match(r"^([^\s#$.][^=:]*?)\s*:(?:[^=]|$)", line)
+        if m:
+            targets.update(m.group(1).split())
+    return targets
+
+
+def check_manifest_hashes():
+    """Хеш-контроль generated-файлов: расхождение = «правлен руками».
+    Скрипт только репортит — решение (keep-local / regenerate) за update."""
+    entries = _manifest_entries(MANIFEST)
+    if entries is None:
+        fail("manifest", f"{MANIFEST.name}: манифест не читается — сначала init")
+        return
+    for entry in entries:
+        rel = entry.get("path", "")
+        expected = entry.get("hash", "")
+        if not rel:
+            continue
+        if _unsafe_rel(rel):
+            fail("manifest", f"{rel}: небезопасный путь в манифесте (absolute или ..)")
+            continue
+        target = ROOT / rel
+        if not target.is_file():
+            fail("manifest", f"{rel}: файл из манифеста удалён (перегенерируй update или восстанови)")
+            continue
+        try:
+            digest = "sha256:" + hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError as exc:
+            fail("manifest", f"{rel}: файл не читается "
+                 f"({exc.strerror or 'причина чтения не сообщена'})")
+            continue
+        if digest != expected:
+            fail("manifest", f"{rel}: правлен руками — sha256 на диске не совпал с манифестом (update предложит keep-local / regenerate)")
+
+
+# ── evidence: целостность реестра (claims_require_evidence) ──────────────────
+# Реестр evidence в профиле — хранилище, не проверка: человек может вписать
+# status: CONFIRMED без лога, и генератор это отрендерит. Скрипт обязан
+# проверять фактическую целостность реестра (как ссылки навигации и команды):
+#   1. log_path указывает на существующий файл (клиент может положить лог
+#      в репу или в артефактный каталог; отсутствие файла = FAIL);
+#   2. запись со статусом CONFIRMED обязана иметь exit_code и input_version;
+#   3. input_version, содержащая отпечаток коммита («@<sha>»), не должна
+#      отставать от текущего HEAD — просроченная запись = FAIL.
+# НЕ проверяется (честный пропуск, не тишина): формат input_version без
+# отпечатка (нечего сверять) и случаи, когда git недоступен / статус не
+# CONFIRMED. Поле, которого нет, для CONFIRMED — та же разорванная запись.
+
+
+def _evidence_claims(path):
+    """claims из секции evidence.profile: список dict на утверждение.
+
+    None — секции evidence/claims нет (проверять нечего). Бросает
+    ProfileParseError на структуру вне диалекта мини-ридера (flow-style,
+    claims не списком) — целостность не проверяется тихо."""
+    lines = _yaml_lines(path)
+    if lines is None:
+        return None
+    claims_indent = None
+    claims_start = None
+    for i, raw in enumerate(lines):
+        if raw.strip() == "claims:":
+            claims_indent = _indent(raw)
+            claims_start = i
+            break
+    if claims_start is None:
+        return None
+    claims = []
+    current = None
+    for raw in lines[claims_start + 1:]:
+        if not raw.strip():
+            continue
+        if _indent(raw) <= claims_indent:
+            break
+        stripped = raw.strip()
+        if stripped.startswith("- "):
+            if current is not None:
+                claims.append(current)
+            current = {}
+            stripped = stripped[2:].strip()
+            kv = _split_kv(stripped)
+            if kv is not None and kv[1] is not None:
+                current[kv[0]] = _unquote(kv[1])
+            continue
+        if current is not None:
+            kv = _split_kv(stripped)
+            if kv is not None and kv[1] is not None:
+                current[kv[0]] = _unquote(kv[1])
+    if current is not None:
+        claims.append(current)
+    return claims or None
+
+
+def _git_head_short():
+    """Короткий SHA текущего HEAD; None, если git недоступен/не репа."""
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
+def check_evidence():
+    """Целостность реестра evidence (см. docstring блока)."""
+    if not _profile_flag("claims_require_evidence"):
+        return
+    claims = _evidence_claims(PROFILE)
+    if not claims:
+        return
+    head = _git_head_short()
+    for claim in claims:
+        claim_id = claim.get("claim_id") or "?"
+        status = claim.get("status") or ""
+        log_path = claim.get("log_path") or ""
+        exit_code = claim.get("exit_code") or ""
+        input_version = claim.get("input_version") or ""
+        if log_path:
+            if _unsafe_rel(log_path):
+                fail("evidence", f"{claim_id}: небезопасный log_path {log_path!r} (absolute или ..)")
+            elif not (ROOT / log_path).is_file():
+                fail("evidence", f"{claim_id}: log_path {log_path!r} не существует")
+        if status == "CONFIRMED":
+            if not exit_code:
+                fail("evidence", f"{claim_id}: статус CONFIRMED без exit_code")
+            if not input_version:
+                fail("evidence", f"{claim_id}: статус CONFIRMED без input_version")
+        if input_version and "@" in input_version and head is not None:
+            embedded = input_version.split("@", 1)[1].split()[0]
+            embedded = embedded.strip("/").strip()
+            if embedded and not head.startswith(embedded) and not embedded.startswith(head):
+                fail("evidence", f"{claim_id}: input_version {input_version!r} устарел (HEAD={head})")
+
+
+def _profile_flag(name):
+    """Булев флаг верхнего уровня в профиле: process.<name>."""
+    lines = _yaml_lines(PROFILE)
+    if lines is None:
+        return False
+    in_process = False
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _indent(raw) == 0:
+            in_process = stripped == "process:"
+            continue
+        if in_process:
+            kv = _split_kv(stripped)
+            if kv is not None and kv[0] == name:
+                return str(kv[1]).strip().lower() in ("true", "yes", "1")
+    return False
+
+
+def _profile_harnesses():
+    """harnesses профиля: список имён; None — профиль не читается.
+
+    Вне профиля (ключа нет) — []: сниппетов нет, проверять нечего.
+    Top-level `harnesses:` с непустым инлайн-значением (flow-style,
+    `harnesses: [claude-code]`) — ProfileParseError: тихий возврат []
+    здесь означал бы, что ни одна обязательная возможность из
+    harness_enforcement не проверена, а CI зелёный — громкий FAIL
+    вместо тихого пропуска проверки, как и у остальных вне-диалектных
+    структур."""
+    lines = _yaml_lines(PROFILE)
+    if lines is None:
+        return None
+    start = None
+    for i, raw in enumerate(lines):
+        stripped = raw.strip()
+        if _indent(raw) == 0 and stripped.startswith("harnesses:"):
+            inline = stripped[len("harnesses:"):].strip()
+            if inline:
+                raise ProfileParseError(
+                    "harnesses: записан вне диалекта мини-ридера "
+                    f"({stripped[:40]}) — ожидается block-style "
+                    "(элементы `- имя` на уровне секции); обязательные "
+                    "возможности harness_enforcement не будут проверены"
+                )
+            start = i
+            break
+    if start is None:
+        return []
+    items = []
+    for raw in lines[start + 1:]:
+        if not raw.strip():
+            continue
+        if _indent(raw) == 0 and not raw.strip().startswith("- "):
+            break  # следующая секция верхнего уровня
+        stripped = raw.strip()
+        if not stripped.startswith("- "):
+            raise ProfileParseError(
+                f"harnesses: элемент вне диалекта мини-ридера: {stripped[:40]}"
+            )
+        items.append(_unquote(stripped[2:].strip()))
+    return items
+
+
+def _harness_enforcement_map():
+    """harness_enforcement профиля: {harness: [обязательные возможности]}.
+
+    Секции нет — {} (обязательных нет, все фрагменты необязательные).
+    Запись вне диалекта (flow-style, ключ вне `- `-записи) —
+    ProfileParseError: молчаливый пропуск обязательной проверки нельзя."""
+    lines = _yaml_lines(PROFILE)
+    if lines is None:
+        raise ProfileParseError(f"{PROFILE.name}: профиль не читается")
+    start = None
+    for i, raw in enumerate(lines):
+        if raw.strip() == "harness_enforcement:" and _indent(raw) == 0:
+            start = i
+            break
+    if start is None:
+        return {}
+    entries = []
+    current = None
+    pending_caps = None
+    caps_indent = 0
+    for raw in lines[start + 1:]:
+        if not raw.strip():
+            continue
+        stripped = raw.strip()
+        indent = _indent(raw)
+        if indent == 0 and not stripped.startswith("- "):
+            break  # следующая секция верхнего уровня
+        if stripped.startswith("- "):
+            if pending_caps is not None and indent >= caps_indent:
+                pending_caps.append(_unquote(stripped[2:].strip()))
+                continue
+            current = {}
+            entries.append(current)
+            pending_caps = None
+            kv = _split_kv(stripped[2:].strip())
+            if kv is not None and kv[1] is not None:
+                current[kv[0]] = _unquote(kv[1])
+            continue
+        kv = _split_kv(stripped)
+        if kv is None:
+            continue
+        key, value = kv
+        if value is not None and value[0] in "[{":
+            raise ProfileParseError(
+                f"harness_enforcement: {key} записан вне диалекта "
+                f"мини-ридера ({stripped[:40]}) — ожидается block-style"
+            )
+        if current is None:
+            raise ProfileParseError(
+                f"harness_enforcement: ключ {key!r} вне записи списка "
+                "(каждая запись начинается с `- harness: ...`)"
+            )
+        if value is None:
+            # вложенный блок: capabilities: (+ элементы `- x` глубже)
+            pending_caps = []
+            current[key] = pending_caps
+            caps_indent = indent
+            continue
+        current[key] = _unquote(value)
+    mandatory: dict = {}
+    for entry in entries:
+        harness = entry.get("harness")
+        if not harness:
+            raise ProfileParseError(
+                "harness_enforcement: запись без harness — обязательность "
+                "не может быть привязана к харнессу"
+            )
+        mandatory.setdefault(str(harness), []).extend(
+            str(cap) for cap in entry.get("capabilities") or []
+        )
+    return mandatory
+
+
+# ── snippets: сверка сниппетов харнессов с конфигами ─────────────────────────
+# Сниппет .scaffold/harness/<harness>.md — готовые к вставке фрагменты;
+# проверка подтверждает конфигурацию, а не фактическое поведение харнесса.
+# Обязательность задаётся harness_enforcement профиля: нет конфига,
+# несовпадение или непарсимый конфиг — провал для обязательной возможности
+# (с путём сниппета; непарсимый — со словами «не проверено»), печатное
+# предупреждение для необязательной. Предупреждения exit code не меняют.
+# Сравниваются только управляемые значения из сниппета; посторонние
+# настройки конфига не трогаются и не оцениваются. Конфиги пользователя
+# (профиль DSH) — только с --local (см. _check_dsh_profile).
+
+
+def _json_subset(expected, actual):
+    """Ожидаемое вложено в фактическое: словари — рекурсивно (каждый ключ
+    ожидаемого есть с subset-равным значением), списки — каждый элемент
+    ожидаемого равен какому-то элементу фактического, остальное —
+    равенством."""
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            return False
+        return all(
+            key in actual and _json_subset(value, actual[key])
+            for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        if not isinstance(actual, list):
+            return False
+        return all(
+            any(_json_subset(item, other) for other in actual)
+            for item in expected
+        )
+    return expected == actual
+
+
+def _snippet_blocks(text):
+    """[(capability, объект)] по фрагментам сниппета: заголовок
+    `## <capability>` плюс следующий за ним fenced ```json блок.
+    Блок с битым JSON пропускается — сниппет в манифесте, его правка
+    ловится проверкой хешей (check_manifest_hashes), здесь это не второй
+    канал той же проверки."""
+    blocks = []
+    capability = None
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("## "):
+            capability = line[3:].strip()
+        elif line.strip() == "```json":
+            end = None
+            for j in range(i + 1, len(lines)):
+                if lines[j].strip() == "```":
+                    end = j
+                    break
+            if end is not None and capability is not None:
+                try:
+                    blocks.append(
+                        (capability, json.loads("\n".join(lines[i + 1:end])))
+                    )
+                except ValueError:
+                    pass
+            i = end if end is not None else i
+        i += 1
+    return blocks
+
+
+def _report_snippet_problem(capability, mandatory_caps, message, snippet_rel):
+    """Провал для обязательной возможности, предупреждение для остальных."""
+    message = f"{snippet_rel}: {capability}: {message}"
+    if capability in mandatory_caps:
+        fail("snippets", message)
+    else:
+        print(f"  предупреждение: {message}")
+
+
+def _check_repo_config(harness, blocks, mandatory_caps, snippet_rel):
+    """Репозиторный конфиг CONFIG_PATH[harness], строгий JSON (комментарии
+    делают конфиг непарсимым). Сверяются только фрагменты сниппета;
+    conduct-фрагменты (CONDUCT_SNIPPET_CAPABILITIES, спека §9) — особый
+    случай: хук активирует человек, поэтому нет конфига — предупреждение
+    «не активирован» (решение за человеком, не провал), конфиг есть, а
+    содержимое фрагмента не вошло в него — провал conduct.snippet вне
+    зависимости от harness_enforcement."""
+    global snippets_compared
+    config_rel = CONFIG_PATH.get(harness)
+    problem = None
+    actual = None
+    if config_rel is None:
+        problem = "нет конфига уровня репы — не проверено"
+    elif not (ROOT / config_rel).is_file():
+        problem = "нет конфига — не проверено"
+    else:
+        try:
+            actual = json.loads(
+                (ROOT / config_rel).read_text(encoding="utf-8", errors="replace")
+            )
+        except ValueError:
+            problem = "конфиг не парсится как строгий JSON — не проверено"
+    conduct_caps = CONDUCT_SNIPPET_CAPABILITIES.get(harness, [])
+    for capability, expected in blocks:
+        if capability in conduct_caps and CONDUCT_IR.is_file():
+            if problem is not None and "нет конфига" in problem:
+                print("  предупреждение: conduct: хук не активирован")
+            elif problem is not None:
+                fail(
+                    "conduct",
+                    "INCIDENT conduct.snippet: "
+                    + str(config_rel)
+                    + ": конфиг не читается — фрагмент "
+                    + capability
+                    + " не проверен",
+                )
+            elif _json_subset(expected, actual):
+                snippets_compared += 1  # фрагмент реально сверен — молча
+            else:
+                fail(
+                    "conduct",
+                    "INCIDENT conduct.snippet: значение фрагмента "
+                    + capability
+                    + " из "
+                    + snippet_rel
+                    + " не вошло в "
+                    + str(config_rel),
+                )
+            continue
+        if problem is not None:
+            message = problem
+        else:
+            # Фрагмент реально сверен со значениями конфига (совпал или
+            # нет — сравнение было): OK-строка вправе это заявлять.
+            snippets_compared += 1
+            if _json_subset(expected, actual):
+                continue  # управляемые значения на месте — молча
+            message = "значение из сниппета не совпало с конфигом"
+        _report_snippet_problem(capability, mandatory_caps, message, snippet_rel)
+
+
+def _check_dsh_profile(blocks, mandatory_caps, local, snippet_rel):
+    """Конфиг DSH — профиль пользователя
+    ~/.dsh/profiles/<профиль>/cordis.patch.yml, не файл репы: репозиторный
+    CI его не читает (одна строка про «локально»). С --local каждый
+    присутствующий профиль читается мини-ридером; не читается — «не
+    проверено»; профиля нет — предупреждение."""
+    if not local:
+        print(
+            f"  {snippet_rel}: конфиг DSH — профиль пользователя "
+            "(~/.dsh/profiles/<профиль>/cordis.patch.yml), не файл репы; "
+            f"проверяется локально: python3 -I {Path(__file__).name} --local"
+        )
+        return
+    base = Path.home() / ".dsh" / "profiles"
+    profiles = sorted(base.glob("*/cordis.patch.yml")) if base.is_dir() else []
+    if not profiles:
+        print(
+            "  предупреждение: профиль DSH не найден "
+            "(~/.dsh/profiles/*/cordis.patch.yml) — не проверено"
+        )
+        return
+    for profile_path in profiles:
+        lines = _yaml_lines(profile_path)
+        problem = None
+        if lines is None:
+            problem = "не проверено: профиль не читается"
+        else:
+            try:
+                _mapping_pairs(lines, 0, 0)
+            except ProfileParseError as exc:
+                problem = f"не проверено: профиль вне диалекта мини-ридера ({exc})"
+        for capability, _expected in blocks:
+            if problem is not None:
+                _report_snippet_problem(
+                    capability, mandatory_caps,
+                    f"{profile_path}: {problem}", snippet_rel,
+                )
+                continue
+            # Профиль прочитан, но значения фрагментов автоматически не
+            # сверяются: обязательная возможность не может остаться без
+            # результата (дизайн 8: «невозможность проверить» — не зелёный
+            # цвет) — провал с «не проверено»; необязательная —
+            # предупреждение.
+            message = (
+                f"{snippet_rel}: {capability}: {profile_path} прочитан, "
+                "значения фрагментов автоматически не сверяются — "
+                "не проверено; сверь вставку вручную"
+            )
+            if capability in mandatory_caps:
+                fail("snippets", message)
+            else:
+                print(f"  предупреждение: {message}")
+
+
+def check_snippets(local=False):
+    """Проверка 5: сниппеты харнессов vs конфиги (см. docstring блока)."""
+    try:
+        harnesses = _profile_harnesses()
+        mandatory = _harness_enforcement_map()
+    except ProfileParseError as exc:
+        fail("snippets", str(exc))
+        return
+    if harnesses is None:
+        return
+    for harness in harnesses:
+        snippet_rel = SNIPPET_DIR + "/" + str(harness) + ".md"
+        snippet_path = ROOT / snippet_rel
+        declared = [
+            cap for cap in SNIPPET_CAPABILITIES.get(str(harness), [])
+            if cap in mandatory.get(str(harness), [])
+        ]
+        if not snippet_path.is_file():
+            # Сниппета нет — по харнессу проверять нечего; молча, ЕСЛИ ТО
+            # не объявлена обязательная сниппетная возможность: её
+            # проверить нечем — это провал.
+            for capability in declared:
+                fail(
+                    "snippets",
+                    f"{snippet_rel}: сниппета нет — обязательная "
+                    f"возможность '{capability}' не проверена",
+                )
+            continue
+        try:
+            blocks = _snippet_blocks(
+                snippet_path.read_text(encoding="utf-8", errors="replace")
+            )
+        except OSError as exc:
+            fail("snippets", f"{snippet_rel}: сниппет не читается "
+                 f"({exc.strerror or 'причина чтения не сообщена'})")
+            continue
+        present = {capability for capability, _expected in blocks}
+        for capability in declared:
+            if capability not in present:
+                fail(
+                    "snippets",
+                    f"{snippet_rel}: обязательная возможность "
+                    f"'{capability}' отсутствует в сниппете — не проверено",
+                )
+        if str(harness) == "dsh":
+            _check_dsh_profile(
+                blocks, mandatory.get(str(harness), []), local, snippet_rel
+            )
+        else:
+            _check_repo_config(
+                str(harness), blocks,
+                mandatory.get(str(harness), []), snippet_rel,
+            )
+
+
+# ── conduct: PreToolUse-хук (режим --admit) ──────────────────────────────────
+# Хук claude-code вызывает скрипт с `--admit` перед каждым Edit/Write: JSON
+# вызова на stdin, exit 0 — не блокировать, exit 2 + stderr — отклонить
+# (stderr уходит модели). Хук stateless: читает IR, манифест и карточки
+# задач с диска, ничего не пишет. Шаги спеки §8, порядок существенен:
+#   1. IR отсутствует — conduct выключен (exit 0); IR не разбирается /
+#      schema неверен / sha256 не совпал с манифестом / stdin не JSON без
+#      tool_name и tool_input / в IR нет card.owner_only_states, одного из
+#      четырёх правил ядра или у card.scope_frozen нет непустого списка
+#      states / некорректный вызов (file_path, content, old_string или
+#      new_string не строка) — exit 2, правило ir.integrity (fail-closed,
+#      ни один ключ IR не дефолтится в разрешение);
+#   2. tool_name не Edit и не Write — exit 0;
+#   3. путь вне репы — exit 0; путь в запретной зоне (объединение `paths`
+#      всех write.deny_zone) — exit 2, write.deny_zone;
+#   4. путь в сервисной зоне (docs/tasks/**): состояние и write_scope
+#      читаются из содержимого до и после правки — Write: `content`; Edit:
+#      текущее содержимое на диске с заменой `old_string` на `new_string`
+#      (все вхождения при `replace_all`, иначе первое); файла нет — текущее
+#      пусто. По порядку: `old_string` пуст или не найден — exit 2,
+#      card.owner_only_state; состояние после правки в owner_only_states и
+#      до правки иное — exit 2, card.owner_only_state; состояние до правки
+#      в states правила card.scope_frozen, а текст строки write_scope
+#      изменился — exit 2, card.scope_frozen; иначе exit 0. Сравнение
+#      write_scope — по тексту строки: любое изменение, включая
+#      переформатирование, идёт через владельца;
+#   5. write_scope карточки в RUNNING покрывает путь — exit 0; иначе
+#      exit 2, write.needs_running_card (SUBMITTED запись не разрешает).
+# Запретная зона сильнее сервисной зоны и активной карточки. Корень репы —
+# каталог над `.scaffold/`, где лежит сам скрипт (ROOT), никогда cwd сессии.
+
+# Тексты для отказа ir.integrity: IR на диске не доверяем, remediation_hint
+# из него не берём (подделывается тем же способом).
+IR_INTEGRITY_HINT = (
+    "не правь " + CONDUCT_IR_REL + " руками — перегенерируй update;"
+    " подробности у владельца"
+)
+NO_RUNNING_CARD = "нет карточки в RUNNING"
+
+_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(.*?)\s*\|\s*$")
+
+
+def _load_ir():
+    """Чтение conduct IR: `(ir, problem)`; `ir is None` при `problem is None`
+    — IR нет, conduct выключен. «IR нет» всюду: файла нет ИЛИ его нет в
+    манифесте (спека §8/§13: retire оставляет файл на диске — такой IR не
+    тамперинг, а выключенный conduct, иначе каждая правка отказана и
+    забытый хук не виден). Целостность (спека §8, шаг 1) — для IR, который
+    в манифесте ЕСТЬ: sha256 совпадает с записью манифеста, JSON
+    разбирается, `schema` верен, ключи `card`/`rules` на месте — всё
+    fail-closed: любое расхождение = отказ."""
+    expected = None
+    for entry in _manifest_entries(MANIFEST) or []:
+        if entry.get("path") == CONDUCT_IR_REL:
+            expected = entry.get("hash", "")
+    if expected is None:
+        return None, None  # нет в манифесте — conduct выключен
+    try:
+        raw = CONDUCT_IR.read_bytes()
+    except FileNotFoundError:
+        return None, None
+    except OSError:
+        return None, CONDUCT_IR_REL + ": IR не читается"
+    digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+    if expected != digest:
+        return None, (
+            CONDUCT_IR_REL + ": правлен руками — sha256 на диске "
+            "не совпал с манифестом"
+        )
+    try:
+        ir = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, CONDUCT_IR_REL + ": не разбирается как JSON"
+    if not isinstance(ir, dict) or ir.get("schema") != CONDUCT_IR_SCHEMA:
+        return None, CONDUCT_IR_REL + ": схема IR неизвестна"
+    if not isinstance(ir.get("card"), dict) or not isinstance(ir.get("rules"), list):
+        return None, CONDUCT_IR_REL + ": структура IR неполна"
+    if not all(isinstance(rule, dict) for rule in ir["rules"]):
+        return None, CONDUCT_IR_REL + ": структура IR неполна"
+    owner_states = ir["card"].get("owner_only_states")
+    if not isinstance(owner_states, list):
+        return None, CONDUCT_IR_REL + ": в IR нет card.owner_only_states"
+    if "RUNNING" not in owner_states:
+        return None, CONDUCT_IR_REL + ": в card.owner_only_states нет RUNNING"
+    if (
+        not isinstance(ir["card"].get("initial_state"), str)
+        or not ir["card"]["initial_state"]
+    ):
+        return None, CONDUCT_IR_REL + ": в IR нет card.initial_state"
+    transitions = ir["card"].get("agent_transitions")
+    if (
+        not isinstance(transitions, list)
+        or not transitions
+        or not all(
+            isinstance(pair, list)
+            and len(pair) == 2
+            and all(isinstance(state, str) and state for state in pair)
+            for pair in transitions
+        )
+    ):
+        return None, (
+            CONDUCT_IR_REL
+            + ": в IR нет непустого card.agent_transitions из пар состояний"
+        )
+    # Правила ядра — на месте и с source: core (симметрия с аудитом §9:
+    # write.deny_zone с source profile-override легитимен, но ядро — это
+    # отдельные строки с source core).
+    for required in CORE_RULE_IDS:
+        if not any(
+            rule.get("id") == required and rule.get("source") == "core"
+            for rule in ir["rules"]
+        ):
+            return None, (
+                CONDUCT_IR_REL + ": в IR нет правила ядра " + required
+                + " с source core"
+            )
+    frozen = next(
+        (rule for rule in ir["rules"] if rule.get("id") == "card.scope_frozen"),
+        None,
+    )
+    if not isinstance(frozen.get("states"), list) or not frozen["states"]:
+        return None, (
+            CONDUCT_IR_REL
+            + ": у правила card.scope_frozen нет непустого списка states"
+        )
+    return ir, None
+
+
+def _card_rows(text):
+    """Строки таблицы `| key | value |` карточки: dict по первому вхождению
+    ключа (спека §9); разделители `|---|` пропускаются."""
+    rows = {}
+    for line in text.splitlines():
+        m = _ROW_RE.match(line)
+        if not m:
+            continue
+        key = m.group(1)
+        if key not in rows and set(key) - set("-: "):
+            rows[key] = m.group(2)
+    return rows
+
+
+def _glob_match(pattern, path):
+    """Глоб против пути от корня репы (спека §6.2): сегмент `**` — любое
+    число сегментов, включая ноль; `*` внутри сегмента — любые символы
+    кроме `/`; паттерн без wildcard означает поддерево
+    (`src/auth` ≡ `src/auth/**`)."""
+    pattern = str(pattern).strip()
+    if not pattern:
+        return False
+    if "*" not in pattern:
+        base = pattern.rstrip("/")
+        return path == base or path.startswith(base + "/")
+    return _segments_match(pattern.split("/"), 0, path.split("/"), 0)
+
+
+def _segments_match(pat, pi, tgt, ti):
+    """Сопоставление по сегментам: `**` съедает ноль и более сегментов."""
+    while pi < len(pat):
+        if pat[pi] == "**":
+            return any(
+                _segments_match(pat, pi + 1, tgt, k)
+                for k in range(ti, len(tgt) + 1)
+            )
+        if ti >= len(tgt) or not _segment_match(pat[pi], tgt[ti]):
+            return False
+        pi += 1
+        ti += 1
+    return ti == len(tgt)
+
+
+_SEGMENT_RES = {}
+
+
+def _segment_match(seg, part):
+    """Сегмент глоба против сегмента пути: `*` — любые символы, кроме `/`."""
+    regex = _SEGMENT_RES.get(seg)
+    if regex is None:
+        regex = re.compile(re.escape(seg).replace(r"\*", "[^/]*") + r"\Z")
+        _SEGMENT_RES[seg] = regex
+    return regex.match(part) is not None
+
+
+def _normalize_glob(item):
+    """Паттерн к списочной форме: без wildcard — поддерево
+    (`src/auth` → `src/auth/**`); для строки «область» в stderr."""
+    item = str(item).strip()
+    if not item:
+        return ""
+    if "*" not in item:
+        return item.rstrip("/") + "/**"
+    return item
+
+
+def _parse_scope(value):
+    """write_scope карточки: список, разделённый `,` или `;`; пустые
+    элементы выбрасываются — пустой scope не покрывает ничего."""
+    return [item.strip() for item in re.split(r"[;,]", value or "") if item.strip()]
+
+
+def _rel_path(file_path, cwd=None):
+    """Путь записи от корня репы или None — вне репы. Сравнение текстовое
+    (спека §15: символические ссылки не разрешаются): абсолютный путь —
+    как есть, относительный — против cwd вызова, затем против корня
+    скрипта. `.` и `..` схлопываются без обращения к файловой системе."""
+    raw = str(file_path)
+    if raw.startswith("/"):
+        candidates = [raw]
+    else:
+        candidates = []
+        if cwd:
+            candidates.append(str(cwd).rstrip("/") + "/" + raw)
+        candidates.append(str(ROOT) + "/" + raw)
+    root_parts = _path_segments(str(ROOT))
+    for candidate in candidates:
+        parts = _path_segments(candidate)
+        if parts[:len(root_parts)] != root_parts or parts == root_parts:
+            continue
+        return "/".join(parts[len(root_parts):])
+    return None
+
+
+def _path_segments(value):
+    """Абсолютный путь списком сегментов: без ведущей пустой, `.` и `..`
+    схлопнуты текстово."""
+    parts = []
+    for seg in str(value).split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return parts
+
+
+def _running_cards(ir):
+    """Карточки в RUNNING: `(путь от корня, строки карточки)` по именам
+    файлов. state — по строке состояния (спека §8, первое вхождение);
+    карточка нечитаемая или с непонятным состоянием не активна
+    (fail-closed); файл шаблона пропускается."""
+    card = ir.get("card") or {}
+    directory = ROOT / str(card.get("dir") or "docs/tasks")
+    template_name = str(card.get("template") or "").rsplit("/", 1)[-1]
+    cards = []
+    for path in sorted(directory.glob("*.md")):
+        if path.name == template_name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = STATE_ROW_RE.search(text)
+        if m and m.group(1) == "RUNNING":
+            cards.append((path.relative_to(ROOT).as_posix(), _card_rows(text)))
+    return cards
+
+
+def _rule_hint(ir, rule_id):
+    """remediation_hint правила из IR; правила нет — нейтральный запасной."""
+    for rule in ir.get("rules") or []:
+        if rule.get("id") == rule_id:
+            hint = rule.get("remediation_hint")
+            if hint:
+                return str(hint)
+    return "согласуй с владельцем"
+
+
+def _zone_hint(ir, rel):
+    """исправление при отказе запретной зоны (спека §8, шаг 3): подсказка
+    того правила write.deny_zone, чьи пути покрывают путь — профильная
+    зона называет своего владельца, а не общее ядро; не нашлось — подсказка
+    ядерного правила, затем нейтральный запасной _rule_hint."""
+    rules = [
+        rule for rule in ir.get("rules") or []
+        if rule.get("id") == "write.deny_zone"
+    ]
+    matched = next(
+        (
+            rule for rule in rules
+            if any(
+                _glob_match(path, rel)
+                for path in (rule.get("paths") or [])
+            )
+        ),
+        None,
+    )
+    core = next(
+        (rule for rule in rules if rule.get("source") == "core"), None
+    )
+    for rule in (matched, core):
+        hint = (rule or {}).get("remediation_hint")
+        if hint:
+            return str(hint)
+    return _rule_hint(ir, "write.deny_zone")
+
+
+def _scope_line(ir):
+    """Вторая строка stderr: глобы карточек в RUNNING или слово, что их
+    нет. Пустой write_scope ничего не добавляет."""
+    globs = []
+    for _rel, rows in _running_cards(ir):
+        for item in _parse_scope(rows.get("write_scope") or ""):
+            glob = _normalize_glob(item)
+            if glob and glob not in globs:
+                globs.append(glob)
+    return ", ".join(globs) if globs else NO_RUNNING_CARD
+
+
+_SCOPE_ROW_RE = re.compile(r"^\|\s*write_scope\s*\|(.*?)\|\s*$", re.MULTILINE)
+
+
+def _rule_states(ir, rule_id):
+    """Список `states` правила из IR (например card.scope_frozen); правила
+    нет — пустой список (само наличие правила целостность проверяет)."""
+    for rule in ir.get("rules") or []:
+        if rule.get("id") == rule_id:
+            return rule.get("states") or []
+    return []
+
+
+def _scope_value(text):
+    """Значение ячейки строки write_scope (пусто, если строки нет)."""
+    m = _SCOPE_ROW_RE.search(text)
+    return m.group(1).strip() if m else ""
+
+
+def _scope_row(text):
+    """Сырой текст строки write_scope целиком: сравнение по тексту строки —
+    любое изменение, включая переформатирование, считается изменением."""
+    m = _SCOPE_ROW_RE.search(text)
+    return m.group(0).rstrip() if m else None
+
+
+def _owner_only_violation(ir, tool, tool_input, rel):
+    """Нарушение в сервисной зоне (спека §8, шаг 4): состояние и
+    write_scope читаются из содержимого до и после правки — Write: это
+    `content`; Edit: текущее содержимое на диске (нет файла — пусто), в
+    котором `old_string` заменён на `new_string` (все вхождения при
+    `replace_all`, иначе первое). Возвращает None — разрешить, иначе
+    `(rule_id, что, область или None)`: (a) правка не определена
+    (old_string пуст или не найден — fail-closed), правило
+    card.owner_only_state; (b) состояние после правки owner-only и до
+    правки иное (у нового файла состояния нет — «иное»), правило
+    card.owner_only_state; (c) переход не принадлежит агенту: состояние
+    после правки задано и отлично от состояния до, а пара «до → после» не
+    входит в card.agent_transitions; у карточки без состояния до состояние
+    после не card.initial_state — то же правило (убрать строку состояния
+    или оставить её без изменения можно: доступ не растёт); (d) состояние
+    до правки входит в states правила card.scope_frozen, а текст строки
+    write_scope изменился — правило card.scope_frozen («область» называет
+    замороженный scope карточки)."""
+    card_cfg = ir.get("card") or {}
+    owner_states = card_cfg.get("owner_only_states") or []
+    agent_transitions = [
+        [str(state) for state in pair]
+        for pair in (card_cfg.get("agent_transitions") or [])
+    ]
+    initial_state = card_cfg.get("initial_state")
+    frozen_states = _rule_states(ir, "card.scope_frozen")
+    try:
+        before = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        before = ""
+    if tool == "Write":
+        after = tool_input["content"]
+    else:
+        old = tool_input["old_string"]
+        new = tool_input["new_string"]
+        if not old or old not in before:
+            return (
+                "card.owner_only_state",
+                "правка не определена: old_string пуст или не найден в файле",
+                None,
+            )
+        if tool_input.get("replace_all"):
+            after = before.replace(old, new)
+        else:
+            after = before.replace(old, new, 1)
+    m_after = STATE_ROW_RE.search(after)
+    m_before = STATE_ROW_RE.search(before)
+    state_after = m_after.group(1) if m_after else None
+    state_before = m_before.group(1) if m_before else None
+    if state_after in owner_states and state_after != state_before:
+        return (
+            "card.owner_only_state",
+            "статус " + state_after + " карточки ставит владелец, не агент",
+            None,
+        )
+    if state_after is not None and state_after != state_before:
+        agent_transition = (
+            state_after == initial_state
+            if state_before is None
+            else [state_before, state_after] in agent_transitions
+        )
+        if not agent_transition:
+            return (
+                "card.owner_only_state",
+                "переход в статус " + state_after
+                + " карточки делает владелец, не агент",
+                None,
+            )
+    if state_before in frozen_states and _scope_row(after) != _scope_row(before):
+        globs = [
+            _normalize_glob(item)
+            for item in _parse_scope(_scope_value(before))
+        ]
+        frozen = ", ".join(glob for glob in globs if glob) or "(пусто)"
+        return (
+            "card.scope_frozen",
+            "write_scope активной карточки меняет владелец, не агент",
+            "write_scope карточки заморожен: " + frozen,
+        )
+    return None
+
+
+def _admit_deny(rule_id, what, hint, rel, scope):
+    """Отказ: ровно четыре строки stderr (спека §8), exit 2. stdout пуст —
+    CI-вывод в режиме хука не печатается вовсе."""
+    print(
+        "\n".join([
+            "conduct: DENY [" + rule_id + "] " + what,
+            "область: " + scope,
+            "исправление: " + hint,
+            "инцидент: запиши в карточку (scope_violations): "
+            + rule_id + " " + rel,
+        ]),
+        file=sys.stderr,
+    )
+    return 2
+
+
+def _admit():
+    """Хук-режим (спека §8): шаги по порядку, отказ — fail-closed."""
+    ir, problem = _load_ir()
+    if ir is None and problem is None:
+        return 0  # conduct выключен
+    scope = _scope_line(ir) if ir else NO_RUNNING_CARD
+    if problem is not None:
+        return _admit_deny("ir.integrity", problem, IR_INTEGRITY_HINT, "-", scope)
+    try:
+        call = json.loads(sys.stdin.read())
+    except ValueError:
+        call = None
+    if (
+        not isinstance(call, dict)
+        or not isinstance(call.get("tool_name"), str)
+        or not isinstance(call.get("tool_input"), dict)
+    ):
+        return _admit_deny(
+            "ir.integrity",
+            "вызов инструмента на stdin не JSON или без tool_name/tool_input",
+            IR_INTEGRITY_HINT, "-", scope,
+        )
+    tool = call["tool_name"]
+    if tool not in ("Edit", "Write"):
+        return 0
+    tool_input = call["tool_input"]
+    file_path = tool_input.get("file_path")
+    malformed = (
+        not isinstance(file_path, str) or not file_path.strip()
+        or (
+            tool == "Write" and not isinstance(tool_input.get("content"), str)
+        )
+        or (
+            tool == "Edit"
+            and (
+                not isinstance(tool_input.get("old_string"), str)
+                or not isinstance(tool_input.get("new_string"), str)
+            )
+        )
+    )
+    if malformed:
+        return _admit_deny(
+            "ir.integrity",
+            "вызов инструмента некорректен: нет file_path / content / "
+            "old_string / new_string или это не строка",
+            IR_INTEGRITY_HINT, "-", scope,
+        )
+    rel = _rel_path(file_path, call.get("cwd"))
+    if rel is None:
+        return 0  # путь вне репы — не наша юрисдикция
+    zones = [
+        path
+        for rule in ir["rules"]
+        if rule.get("id") == "write.deny_zone"
+        for path in (rule.get("paths") or [])
+    ]
+    if any(_glob_match(zone, rel) for zone in zones):
+        return _admit_deny(
+            "write.deny_zone",
+            "путь в запретной зоне",
+            _zone_hint(ir, rel), rel, scope,
+        )
+    service_globs = (ir.get("card") or {}).get("service_globs") or []
+    if any(_glob_match(glob, rel) for glob in service_globs):
+        violation = _owner_only_violation(ir, tool, tool_input, rel)
+        if violation is not None:
+            rule_id, what, violation_scope = violation
+            return _admit_deny(
+                rule_id,
+                what,
+                _rule_hint(ir, rule_id),
+                rel,
+                violation_scope if violation_scope is not None else scope,
+            )
+        return 0
+    for _card_rel, rows in _running_cards(ir):
+        if any(
+            _glob_match(item, rel)
+            for item in _parse_scope(rows.get("write_scope") or "")
+        ):
+            return 0
+    return _admit_deny(
+        "write.needs_running_card",
+        "запись без карточки в RUNNING, чей write_scope покрывает путь",
+        _rule_hint(ir, "write.needs_running_card"), rel, scope,
+    )
+
+
+# ── conduct: статический аудит (CI-режим, спека §9) ──────────────────────────
+# CI запускает check_conduct() перед check_snippets: тот же регламент, что
+# исполняет хук, проверяется постфактум по диску и git, независимо от агента
+# (спека §10). Инцидент — отклонение от регламента: строка
+# `INCIDENT <ключ>: …` в списке провалов, итог exit 1. При наличии IR
+# печатается итоговая строка
+# `conduct: карточек=N активных=K инцидентов=M` — в обоих исходах. IR нет:
+# conduct выключен — делается ровно одна вещь, проверка stale_hook
+# (забытый в конфиге хук), всё остальное молча, OK-строка репы без conduct
+# не меняется. Глобы и разбор карточек — те же помощники, что у хука (одна
+# семантика, один файл); аудит смотрит АКТИВНЫЕ состояния IR
+# (card.active_states: RUNNING и SUBMITTED), хук — только RUNNING: хук
+# решает «можно писать сейчас», аудит — «кто мог писать с базы».
+
+
+def _config_strings(text):
+    """Все строковые значения конфига (обход JSON-дерева): команда хука —
+    это ровно одна строка значения, а не любое место файла. Конфиг не
+    парсится как строгий JSON — None (проверка сниппетов скажет о конфиге
+    громче; здесь остаётся консервативный поиск по всему тексту)."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    found = []
+
+    def walk(value):
+        if isinstance(value, str):
+            found.append(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(data)
+    return found
+
+
+def _check_stale_hook():
+    """IR нет (файла нет или его нет в манифесте) — conduct выключен;
+    забытый в .claude/settings.json хук (`check-scaffold.py --admit`) —
+    инцидент stale_hook (спека §9, §13): хук без IR молча пропускает
+    записи, а владелец считает регламент принуждённым. Конфиг — данные:
+    команда ищется в СТРОКОВЫХ ЗНАЧЕНИЯХ конфига, и инцидент — только
+    когда одна строка несёт и скрипт, и `--admit` (упоминания в разных
+    значениях — не вызов хука). Конфиг не парсится как JSON — запасной
+    поиск по всему тексту (fail-closed)."""
+    config_rel = CONFIG_PATH.get("claude-code")
+    if not config_rel:
+        return
+    try:
+        text = (ROOT / config_rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    strings = _config_strings(text)
+    if strings is None:
+        stale = "check-scaffold.py" in text and "--admit" in text
+    else:
+        stale = any(
+            "check-scaffold.py" in value and "--admit" in value
+            for value in strings
+        )
+    if stale:
+        fail(
+            "conduct",
+            "INCIDENT stale_hook: " + config_rel + " вызывает "
+            "check-scaffold.py --admit, а " + CONDUCT_IR_REL + " нет — "
+            "conduct выключен, убери фрагмент stage_gates из конфига",
+        )
+
+
+def _audit_ir_problem(ir):
+    """Проверки целостности §9 сверх _load_ir: маркер версии в `generated`,
+    закрытые словари (source/effect/tool каждого правила, механизм в
+    harnesses) и source: core у правил ядра. None — чисто; любое
+    нарушение — инцидент ir.integrity: правленый IR не должен сужать или
+    перевирать регламент."""
+    generated = ir.get("generated")
+    if not isinstance(generated, str) or (
+        "scaffold: generated v" + SCRIPT_VERSION not in generated
+    ):
+        return (
+            CONDUCT_IR_REL + ": generated не содержит маркер "
+            "scaffold: generated v" + SCRIPT_VERSION
+        )
+    for rule in ir["rules"]:
+        rule_id = str(rule.get("id") or "?")
+        for key, vocabulary in (
+            ("source", IR_RULE_SOURCES),
+            ("effect", IR_RULE_EFFECTS),
+            ("tool", IR_RULE_TOOLS),
+        ):
+            if rule.get(key) not in vocabulary:
+                return (
+                    CONDUCT_IR_REL + ": правило " + rule_id
+                    + " — неизвестное " + key + ": "
+                    + repr(rule.get(key))
+                )
+    # Правила ядра — с source: core. Вариант write.deny_zone с source
+    # profile-override легитимен (по одному на зону профиля с
+    # machine_deny); ядро — это отдельные строки с source core.
+    for rule_id in CORE_RULE_IDS:
+        if not any(
+            rule.get("id") == rule_id and rule.get("source") == "core"
+            for rule in ir["rules"]
+        ):
+            return (
+                CONDUCT_IR_REL + ": в IR нет правила ядра " + rule_id
+                + " с source core"
+            )
+    harnesses = ir.get("harnesses")
+    if harnesses is None:
+        # Fail-closed, как у каждого ключа IR: отсутствие harnesses — не
+        # «механизмы не проверены», а разорванный IR (настоящий IR несёт
+        # ключ всегда, даже с пустым словарём).
+        return CONDUCT_IR_REL + ": в IR нет harnesses"
+    if not isinstance(harnesses, dict):
+        return CONDUCT_IR_REL + ": harnesses не словарь"
+    for harness, mechanisms in harnesses.items():
+        if not isinstance(mechanisms, dict):
+            return CONDUCT_IR_REL + ": harnesses." + str(harness) + " не словарь"
+        for key, mechanism in mechanisms.items():
+            if mechanism not in IR_MECHANISMS:
+                return (
+                    CONDUCT_IR_REL + ": " + str(key) + " на " + str(harness)
+                    + " — неизвестный механизм " + repr(mechanism)
+                )
+    return None
+
+
+def _audit_cards(ir, incident):
+    """Карточки (спека §9): card.state на каждой карточке, на активных
+    (card.active_states) — write_scope_missing, самозаписанные инциденты и
+    доставка. Возвращает (всего карточек, активных). Карточки — файлы
+    каталога card.dir, кроме шаблона; id — имя файла без расширения."""
+    card_cfg = ir.get("card") or {}
+    states = set(card_cfg.get("states") or [])
+    active_states = set(card_cfg.get("active_states") or [])
+    directory = ROOT / str(card_cfg.get("dir") or "docs/tasks")
+    template_name = str(card_cfg.get("template") or "").rsplit("/", 1)[-1]
+    cards = []
+    for path in sorted(directory.glob("*.md")):
+        if path.name == template_name:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        m = STATE_ROW_RE.search(text)
+        cards.append((
+            path.relative_to(ROOT).as_posix(),
+            _card_rows(text),
+            m.group(1) if m else "",
+        ))
+    active = []
+    for rel, rows, state in cards:
+        if state not in states:
+            incident(
+                "card.state",
+                rel + ": state «" + (state or "строки нет")
+                + "» вне card.states IR",
+            )
+            continue
+        if state in active_states:
+            active.append((rel, rows, state))
+    for rel, rows, state in active:
+        scope = _parse_scope(rows.get("write_scope") or "")
+        if not scope:
+            incident(
+                "write_scope_missing",
+                rel + ": активная карточка (" + state + ") с пустым "
+                "write_scope — запись по ней отклоняется (fail-closed)",
+            )
+        for changed in _parse_scope(rows.get("files_changed") or ""):
+            if not any(_glob_match(item, changed) for item in scope):
+                incident(
+                    "self_reported_out_of_scope",
+                    rel + ": файл " + changed + " вне write_scope карточки"
+                    " (самозаписанный, вне заявленной области)",
+                )
+        violations = (rows.get("scope_violations") or "").strip()
+        if violations:
+            incident(
+                "scope_violations",
+                rel + ": " + violations + " — самозаписанный инцидент"
+                " без закрытия (владелец убирает строку после разбора)",
+            )
+    _audit_write_outside_scope(card_cfg, active, incident)
+    return len(cards), len(active)
+
+
+def _git_diff_paths(revision):
+    """Пути `git diff --name-only <revision>..HEAD`; None — ревизия не
+    резолвится (git rev-parse --verify) или git недоступен/ошибся: строка
+    write_outside_scope пропускается, не провал (спека §9)."""
+    try:
+        verified = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet",
+             str(revision)],
+            capture_output=True, text=True,
+        )
+        if verified.returncode != 0:
+            return None
+        diff = subprocess.run(
+            ["git", "-C", str(ROOT), "diff", "--name-only",
+             str(revision) + "..HEAD"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if diff.returncode != 0:
+        return None
+    return [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+
+def _audit_write_outside_scope(card_cfg, active, incident):
+    """Доставка (спека §9, write_outside_scope): `git diff --name-only
+    <input_revision>..HEAD` по каждой активной карточке с непустым
+    input_revision; путь вне объединения write_scope активных карточек,
+    сервисных глобов и путей манифеста — инцидент (коммит нёс не то, что
+    объявлено). Ревизия не резолвится или git недоступен — проверка этой
+    карточки пропускается, не провал; поле остаётся изменяемым, поэтому
+    доставка видна CI, пока ревизию не переписали (спека §15)."""
+    manifest_paths = {
+        entry.get("path", "") for entry in _manifest_entries(MANIFEST) or []
+    }
+    allowed = [str(glob) for glob in card_cfg.get("service_globs") or []]
+    for _rel, rows, _state in active:
+        for item in _parse_scope(rows.get("write_scope") or ""):
+            glob = _normalize_glob(item)
+            if glob and glob not in allowed:
+                allowed.append(glob)
+    reported = set()
+    for rel, rows, _state in active:
+        revision = (rows.get("input_revision") or "").strip()
+        if not revision:
+            continue
+        changed_paths = _git_diff_paths(revision)
+        if changed_paths is None:
+            continue
+        card_id = Path(rel).stem
+        for changed in changed_paths:
+            if changed in reported or changed in manifest_paths:
+                continue
+            if any(_glob_match(glob, changed) for glob in allowed):
+                continue
+            reported.add(changed)
+            incident(
+                "write_outside_scope",
+                changed + ": коммит вне области активных карточек"
+                " (карточка " + card_id + ", base " + revision + ")",
+            )
+
+
+def check_conduct():
+    """Проверка 7: статический аудит conduct (спека §9) — постфактум, по
+    диску и git, независимо от агента. IR нет — только stale_hook,
+    остальное молча (OK-строка репы без conduct не меняется). IR есть:
+    инциденты строками `INCIDENT <ключ>: …` и итоговая строка
+    `conduct: карточек=N активных=K инцидентов=M` в обоих исходах."""
+    ir, problem = _load_ir()
+    if ir is None and problem is None:
+        _check_stale_hook()
+        return
+    cards = active = incidents = 0
+
+    def incident(key, message):
+        nonlocal incidents
+        incidents += 1
+        fail("conduct", "INCIDENT " + key + ": " + message)
+
+    if problem is not None:
+        incident("ir.integrity", problem)
+    else:
+        problem = _audit_ir_problem(ir)
+        if problem is None:
+            cards, active = _audit_cards(ir, incident)
+        else:
+            incident("ir.integrity", problem)
+    print(
+        "conduct: карточек=" + str(cards) + " активных=" + str(active)
+        + " инцидентов=" + str(incidents)
+    )
+
+
+# ── вывод ────────────────────────────────────────────────────────────────────
+
+
+def main():
+    if "--admit" in sys.argv:
+        # Хук-режим: вердикт и выход — CI-проверки не запускаются и на
+        # stdout не печатается ничего (stderr хука уходит модели).
+        return _admit()
+    local = "--local" in sys.argv
+    check_nav_links()
+    check_commands()
+    check_manifest_hashes()
+    check_evidence()
+    check_conduct()
+    check_snippets(local)
+    if failures:
+        print("check-scaffold: FAIL — есть проваленные проверки")
+        seen = None
+        for check, message in failures:
+            if check != seen:
+                print(f"\n[FAIL] {CHECK_TITLES.get(check, check)}:")
+                seen = check
+            print(f"  - {message}")
+        return 1
+    ok = (
+        "check-scaffold: OK — ссылки навигации живы, команды профиля "
+        "резолвятся, файлы манифеста не правлены, реестр evidence цел"
+    )
+    if snippets_compared:
+        ok += ", сниппеты харнессов сверены"
+    print(ok)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

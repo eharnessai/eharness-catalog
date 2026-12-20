@@ -1,0 +1,17 @@
+<!-- scaffold: generated v{{ scaffold_version }} from owners.j2; ручные правки обнаруживаются на update -->
+
+# Owners — {{ meta.name }}
+
+| Area | Owner | Как согласовывать |
+|---|---|---|
+{% for owner in owners %}
+| `{{ owner.area }}` | {{ owner.owner }} | {{ owner.rule | default('через лидов зоны') }} |
+{% else %}
+| — | _не зарегистрированы: согласования через CODEOWNERS / лидов команды_ | |
+{% endfor %}
+
+## Границы автономности агента
+
+В границах своей зоны агент меняет код без согласования; чужая зона,
+публичный контракт и forbidden zones — через владельца зоны. Границы —
+колонка Boundaries в ai/module-index.md, включая «Куда добавлять новое».

@@ -1,0 +1,9 @@
+<!-- scaffold: generated v{{ scaffold_version }} from module-agents.j2; ручные правки обнаруживаются на update -->
+
+# {{ module.path }} — agent rules
+
+Правила применяются к поддереву `{{ module.path }}/`; корневой `AGENTS.md`
+и `ai/module-index.md` остаются в силе, этот файл их уточняет.
+
+{% for rule in module.rules %}- {{ rule }}
+{% endfor %}

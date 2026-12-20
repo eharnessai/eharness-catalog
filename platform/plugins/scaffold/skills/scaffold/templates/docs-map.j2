@@ -1,0 +1,30 @@
+<!-- scaffold: generated v{{ scaffold_version }} from docs-map.j2; ручные правки обнаруживаются на update -->
+
+# Documentation map — {{ meta.name }}
+
+Layout: recommended structure; existing docs move into it (git keeps their
+history), old paths get a redirect row.
+
+| File | What it covers | Old path |
+|---|---|---|
+{% for doc in doc_redirects %}
+| `{{ doc.new_path }}` | {{ doc.summary }} | `{{ doc.old_path }}` |
+{% else %}
+| _none registered for the move yet_ | | |
+{% endfor %}
+
+## Generated scaffold files
+
+| File | When to read |
+|---|---|
+{% for file in generated_files %}
+| `{{ file.path }}` | before working in the matching area |
+{% endfor %}
+
+{% if docs_tooling %}
+## Инструменты документации
+
+{% for line in docs_tooling %}
+- {{ line }}
+{% endfor %}
+{% endif %}

@@ -1,0 +1,18 @@
+# Scoped rules — границы и запретные зоны
+
+## Forbidden zones
+
+{% for zone in forbidden_zones %}
+- `{{ zone.path }}` — {{ zone.rule }}
+{% else %}
+_None declared._
+{% endfor %}
+{% set boundary_modules = modules | selectattr('boundary', 'ne', '-') | list %}
+{% if boundary_modules %}
+
+## Module boundaries
+
+{% for module in boundary_modules %}
+- `{{ module.path }}` — {{ module.boundary }}
+{% endfor %}
+{% endif %}

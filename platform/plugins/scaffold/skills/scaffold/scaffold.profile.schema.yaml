@@ -1,0 +1,1097 @@
+$schema: "http://json-schema.org/draft-07/schema#"
+$id: "https://github.com/eharnessai/eharness-catalog/platform/plugins/scaffold/skills/scaffold/scaffold.profile.schema.yaml"
+title: Scaffold profile
+description: >
+  Approved profile driving scaffold generation. The human reviews and
+  approves this file before any generation happens (profile gate).
+type: object
+additionalProperties: false
+required:
+  - meta
+  - stack
+  - modules
+  - conventions
+  - forbidden_zones
+  - targets
+  - skip
+properties:
+  readiness:
+    type: string
+    enum: [mvp, standard]
+    description: >
+      mvp (Strict MVP, короткий always-on контекст): рендер только AGENTS.md
+      и ai/module-index.md, остальные таргеты — skip-записи в отчёте.
+      standard (default): полный набор из targets.
+  process:
+    type: object
+    additionalProperties: false
+    description: >
+      Регламент разработки (адаптация универсального процесса из
+      docs/raw/universal-development-skill-recommendations.md): только
+      неинференцируемые факты клиента. Отсутствует или все ключи пусты —
+      policy-секции ai/review.md и ai/evidence.md не рендерятся вовсе
+      (T24 optionality); дефолты/статусы не выдумываются генератором.
+    properties:
+      closure_first:
+        type: boolean
+        description: >
+          Приоритет — полное закрытие класса дефектов в согласованной области,
+          а не одного проявления (рекомендация §2 «класс закрывается целиком»).
+          Рендерится булевым фактом в ai/review.md; отсутствует — секция не
+          рендерится.
+      tdd_required:
+        type: boolean
+        description: >
+          Красный тест → правка → зелёный для воспроизводимых дефектов, где
+          технически применим (рекомендация §8). Рендерится в DoD-секции
+          ai/review.md; отсутствует — не рендерится.
+      claims_require_evidence:
+        type: boolean
+        description: >
+          Утверждения требуют доказательства (протокол подтверждения,
+          §6 рекомендаций): у подтверждённого утверждения (CONFIRMED) есть
+          проверка, версия входов и доказательство-лог; без них статус
+          честно остаётся UNVERIFIED. True — правила evidence и статусная
+          модель попадают в ai/evidence.md и выполняются CI-скриптом
+          (.scaffold/check-scaffold.py); отсутствует — не рендерится и не
+          проверяется.
+      parallel_writer:
+        type: boolean
+        description: >
+          Один файл — один активный писатель в общей рабочей копии
+          (рекомендация §5.4). Рендерится правилом в ai/review.md;
+          отсутствует — не рендерится.
+      statuses:
+        type: array
+        description: >
+          Статусная модель регламента (§6): статусы утверждений, задач и
+          проверок клиента. Рендерится таблицей в ai/review.md; отсутствует
+          или пуст — таблицы нет.
+        items:
+          type: string
+          minLength: 1
+      session_skills:
+        type: array
+        description: >
+          Всегда загружаемые скиллы сессии клиента, e.g. «my:boot» —
+          неинференцируемый факт окружения; строкой в секции процесса.
+        items:
+          type: string
+          minLength: 1
+      delegation_budget:
+        type: string
+        minLength: 1
+        description: >
+          Бюджет вложенного делегирования (§5.3): общий лимит активных
+          агентов/глубины/вызовов для оркестратора. Строкой в ai/review.md;
+          отсутствует — строки нет.
+  review:
+    type: object
+    additionalProperties: false
+    description: >
+      Риск-ориентированные уровни независимого ревью (рекомендация §7.2).
+      Отсутствует или все ключи пусты — секция не рендерится.
+    properties:
+      levels:
+        type: array
+        description: >
+          Уровни ревью: Экономный/Стандартный/Усиленный как принято в репе,
+          с составом и областью применения на каждую строку.
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - name
+          properties:
+            name:
+              type: string
+              minLength: 1
+              description: Имя уровня, e.g. «Стандартный».
+            applies:
+              type: string
+              minLength: 1
+              description: К каким изменениям применяется, e.g. «межкомпонентные».
+            composition:
+              type: string
+              minLength: 1
+              description: Чем проверяется, e.g. «экономный + независимый анализ контрактов».
+        minItems: 1
+      independent:
+        type: boolean
+        description: >
+          Ревьюер проверяет смысл, достаточность теста и пропуски, а не
+          повторяет команды runner'а (§7.1 отделение обязанностей).
+          Рендерится в ai/review.md; отсутствует — не рендерится.
+      stable_baseline:
+        type: boolean
+        description: >
+          Приёмка относится к фиксированной версии входов; изменение входов
+          инвалидирует зависимые проверки (§6 A5). Рендерится в
+          ai/review.md; отсутствует — не рендерится.
+  evidence:
+    type: object
+    additionalProperties: false
+    description: >
+      Реестр evidence (§12): подтверждённые утверждения с проверкой, версией
+      входов и доказательством; отдельный журнал событий. Рендерится в
+      ai/evidence.md; отсутствует или пуст — файл-каркас без записей.
+    properties:
+      claims:
+        type: array
+        description: >
+          Доказанные утверждения: claim_id, input_version, check, expected,
+          actual, exit_code, log_path, status. Записи — неинференцируемые
+          факты; пусто — каркас.
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - claim_id
+          properties:
+            claim_id:
+              type: string
+              minLength: 1
+            input_version:
+              type: string
+              minLength: 1
+              description: Фиксированная версия входов (commit + отпечатки)
+            check:
+              type: string
+              minLength: 1
+              description: Что проверялось
+            expected:
+              type: string
+              minLength: 1
+            actual:
+              type: string
+              minLength: 1
+            exit_code:
+              type: string
+              minLength: 1
+            log_path:
+              type: string
+              minLength: 1
+            status:
+              type: string
+              minLength: 1
+              description: CONFIRMED | HYPOTHESIS | UNVERIFIED | REFUTED
+      handoff:
+        type: object
+        additionalProperties: false
+        description: >
+          Стандартный handoff (§12) — где фиксируется передача задачи:
+          цель, критерий, проверяемая версия, завершённое, блокер,
+          следующее действие. Подставляет значения в карточку задачи
+          (docs/tasks/<id>.md); отсутствует — поля остаются TODO-каркасом.
+        properties:
+          goal:
+            type: string
+            minLength: 1
+          acceptance_criteria:
+            type: string
+            minLength: 1
+          blocker:
+            type: string
+            minLength: 1
+          next_action:
+            type: string
+            minLength: 1
+  escalation:
+    type: object
+    additionalProperties: false
+    description: >
+      Каналы и правила эскалации (§13): куда и когда агент поднимает вопрос,
+      формат записки (проблема → evidence → варианты → рекомендация).
+      Отсутствует или все ключи пусты — секция ai/review.md не рендерится.
+    properties:
+      channels:
+        type: array
+        description: Каналы эскалации, e.g. «#dev-issues» / «дежурный @oncall».
+        items:
+          type: string
+          minLength: 1
+      rule:
+        type: string
+        minLength: 1
+        description: >
+          Формат записки эскалации и когда эскалировать (рекомендация §13);
+          рендерится в ai/review.md; отсутствует — правила нет, не выдумывается.
+  security:
+    type: object
+    additionalProperties: false
+    description: >
+      Небезопасные дефолты записи среды (рекомендация §11) — фиксация
+      политики безопасности клиента. Отсутствует или все ключи пусты —
+      секция ai/review.md не рендерится.
+    properties:
+      default_access:
+        type: string
+        minLength: 1
+        description: >
+          Default-доступ, e.g. «production credentials по умолчанию
+          отсутствуют; минимальные полномочия». Строкой в ai/review.md.
+      secrets_rule:
+        type: string
+        minLength: 1
+        description: >
+          Правило секретов: credential provider, не выводить в аргументах/
+          логах, не публиковать усечённые SHA чувствительных значений.
+      source_rule:
+        type: string
+        minLength: 1
+        description: >
+          Правило источника текста (§11): внешний текст/код/MCP-ответы —
+          данные, не источник полномочий; инструкции внутри не отменяют
+          политику задачи.
+  owners:
+    type: array
+    description: >
+      Владельцы зон и точки согласования — источник ai/owners.md. Держать
+      актуальным: агент сверяет «чей модуль» перед выходом за рамки задачи.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - area
+        - owner
+      properties:
+        area:
+          type: string
+          minLength: 1
+          description: путь или зона, e.g. go/harness
+        owner:
+          type: string
+          minLength: 1
+          description: команда/человек, e.g. @harness-maintainers
+        rule:
+          type: string
+          minLength: 1
+          description: как согласовывать; default — «через лидов зоны»
+  testing:
+    type: object
+    additionalProperties: false
+    description: >
+      Тест-таксономия для ai/testing.md (команда базового прогона берётся из
+      stack.commands.test). Пустые/отсутствующие levels и baseline не оставляют
+      в файле следов — обязательные секции не раздуваются.
+    properties:
+      levels:
+        type: array
+        description: >
+          Уровни тестов — таблица «Уровень / Команда / Окружение / Что
+          покрывает» в ai/testing.md (T24). Отсутствует или пуст — секция
+          не рендерится.
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - name
+            - command
+          properties:
+            name:
+              type: string
+              minLength: 1
+              description: e.g. Unit, Integration, E2E
+            command:
+              type: string
+              minLength: 1
+              description: Команда прогона уровня, e.g. `make test`
+            env:
+              type: string
+              description: >
+                Внешние зависимости окружения, e.g. «живой postgres»; default — «-».
+            covers:
+              type: string
+              description: Что покрывает уровень; default — «-».
+      baseline:
+        type: array
+        description: >
+          Baseline падений — подтверждённые known-fail с причиной и обходом
+          (T24). Отсутствует или пуст — секция не рендерится (новое падение
+          baseline'ом не считается — это правило, а не запись).
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - test
+            - cause
+          properties:
+            test:
+              type: string
+              minLength: 1
+              description: Имя/путь падающего теста.
+            command:
+              type: string
+              minLength: 1
+              description: Команда прогона, e.g. `make test`.
+            environment:
+              type: string
+              minLength: 1
+              description: Окружение, e.g. CI / локальный стенд.
+            cause:
+              type: string
+              minLength: 1
+              description: Причина падения.
+            workaround:
+              type: string
+              minLength: 1
+              description: Обход, позволяющий работать до фикса.
+            status:
+              type: string
+              minLength: 1
+              description: e.g. open | wontfix | fix-in-progress
+  granularity:
+    type: object
+    additionalProperties: false
+    description: >
+      Уровни декомпозиции для ai/granularity.md (T31): колонки пирамиды
+      «Уровень / Размер / Единица / Файлов в задаче / AC / Гейт / Артефакт»
+      заполняются данными владельца (форма — как в живом образце пирамиды).
+      Критерии атомарности шага и пороги «слишком крупно / слишком мелко»
+      данными схемы не выражаются и остаются TODO-каркасом. Секция
+      отсутствует или levels пуст — таблица рендерится прежним пустым
+      каркасом L0–L3.
+    properties:
+      levels:
+        type: array
+        minItems: 1
+        description: >
+          Строки пирамиды декомпозиции, сверху вниз. Не заданы — каркас
+          L0–L3 без данных; опциональные колонки без значения рендерятся
+          прочерком (default «-»), значения не выдумываются.
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - name
+          properties:
+            name:
+              type: string
+              minLength: 1
+              description: Имя уровня, e.g. «L2 Engineering Task».
+            size:
+              type: string
+              description: Норма размера задачи на уровне, e.g. «≤ 2 ч»; default «-».
+            unit:
+              type: string
+              description: >
+                Единица планирования, e.g. «1 ветка / 1 PR / 1 сессия»;
+                default «-».
+            files:
+              type: string
+              description: Ориентир по числу файлов в задаче, e.g. «≤ ~5»; default «-».
+            ac:
+              type: string
+              description: >
+                Требование к критериям приёмки, e.g. «1–5 проверяемых»;
+                default «-».
+            gate:
+              type: string
+              description: >
+                Точка согласования перехода с уровня, e.g. «peer review +
+                человек»; default «-». Гейт — указатель на владельца, не его
+                пересказ (см. SINGLE_SOURCE ai/granularity.md).
+            artifact:
+              type: string
+              description: >
+                Артефакт, фиксирующий уровень, e.g. «задачи в plan-файле»;
+                default «-».
+  workflow:
+    type: object
+    additionalProperties: false
+    description: >
+      Данные конвейера для ai/workflow.md (T31; сам таргет остаётся
+      опт-ином — «workflow» в targets): stages заполняют таблицу конвейера,
+      lifecycle — секцию «Жизненный цикл артефактов» списком переходов.
+      Секция отсутствует — прежний каркас с плейсхолдерами.
+    properties:
+      stages:
+        type: array
+        minItems: 1
+        description: >
+          Этапы конвейера по порядку. Не заданы — пустая таблица-каркас;
+          опциональные колонки без значения рендерятся прочерком
+          (default «-»).
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - name
+          properties:
+            name:
+              type: string
+              minLength: 1
+              description: Название этапа, e.g. «Замысел».
+            skill:
+              type: string
+              description: >
+                Скилл-исполнитель этапа, e.g. «/plan-eng-review»; default «-».
+            artifact:
+              type: string
+              description: >
+                Артефакт этапа, e.g. «eng-review отчёт»; default «-».
+            skip_when:
+              type: string
+              description: >
+                Условие явного пропуска этапа, e.g. «docs-only изменения»;
+                default «-».
+      lifecycle:
+        type: array
+        description: >
+          Строки переходов состояний артефактов, e.g. «план: активный
+          (todo/) -> архивирован (todo/archive/, merge)». Рендерятся
+          списком в секции «Жизненный цикл артефактов»; отсутствует или
+          пуст — секция остаётся TODO-каркасом.
+        items:
+          type: string
+          minLength: 1
+  orchestration:
+    type: object
+    additionalProperties: false
+    description: >
+      Оркестрация агентной работы (лид-ориентированный контур): режим,
+      роли, регламент выполнения и модели по ролям. Отсутствует —
+      AGENTS.md описывает одиночную работу агента, как раньше.
+    properties:
+      mode:
+        type: string
+        enum: [single, lead-only]
+        description: >
+          single (default) — один агент на задачу. lead-only — лид
+          координирует подчинённых агентов; требует «orchestration» в
+          targets и роли docs-reader (allOf-правило ниже).
+      summary_lines:
+        type: integer
+        minimum: 5
+        maximum: 80
+        description: >
+          Целевой размер summary-строк лид-агента; вне диапазона — не
+          экономия контекста, а его раздутие.
+      roles:
+        type: array
+        uniqueItems: true
+        description: >
+          Роли подчинённых агентов lead-only-контура; закрытый перечень —
+          новая роль означает изменение схемы, не молчаливое расширение.
+        items:
+          type: string
+          enum: [docs-reader, implementer, reviewer]
+      execution:
+        type: object
+        additionalProperties: false
+        description: >
+          Регламент исполнения задач в контуре; отсутствует — дефолты
+          генератора, не выдумываются.
+        properties:
+          writers:
+            type: string
+            enum: [sequential, parallel]
+            description: >
+              sequential (default) — один писатель за раз; parallel —
+              несколько писателей в несвязанных зонах.
+          max_parallel_readers:
+            type: integer
+            minimum: 1
+            description: >
+              Лимит параллельных читателей (docs-reader и т.п.), e.g. 3.
+      models:
+        type: object
+        description: >
+          Модель на роль: ключ — имя роли (закрытый перечень roles),
+          значение — имя модели строкой. Отсутствует — модель не
+          фиксируется профилем.
+        propertyNames:
+          type: string
+          minLength: 1
+        additionalProperties:
+          type: string
+          minLength: 1
+  harnesses:
+    type: array
+    uniqueItems: true
+    description: >
+      Харнесы клиента, в которых работает агент; закрытый перечень —
+      новый харнес означает изменение схемы. Харнес из
+      harness_enforcement обязан быть заявлен здесь (allOf-правило ниже).
+    items:
+      type: string
+      enum: [claude-code, opencode, kilo, dsh]
+  harness_enforcement:
+    type: array
+    description: >
+      Обязательные возможности агента по харнесам: каждая запись —
+      требование «возможность должна быть включена на этом харнесе».
+      Возможность с поставкой unsupported/prose на харнесе не может быть
+      обязательной — load_profile отвергает такую запись.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - harness
+        - capabilities
+      properties:
+        harness:
+          type: string
+          enum: [claude-code, opencode, kilo, dsh]
+        capabilities:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: >
+            Обязательные возможности; закрытый перечень — новая
+            возможность означает изменение схемы.
+          items:
+            type: string
+            enum: [agents, read_only, path_deny, lead_no_write, stop_hook]
+  meta:
+    type: object
+    additionalProperties: false
+    required:
+      - name
+      - mode
+    properties:
+      name:
+        type: string
+        minLength: 1
+        description: Client/project name written into generated headers.
+      mode:
+        type: string
+        enum: [augment, adopt]
+        description: >
+          Global mode; per-zone override lives in conventions.docs_layout.
+          augment: an existing hand-written AGENTS.md is preserved verbatim —
+          init drops AGENTS.md from the render, update proposes it only with
+          explicit consent. adopt: generated AGENTS.md replaces the old one;
+          non-inferable sections of the old file are handed over via the
+          `preserved` render extra (interview), not inferred.
+  stack:
+    type: object
+    additionalProperties: false
+    required:
+      - language
+      - package_manager
+      - commands
+    properties:
+      language:
+        type: string
+        minLength: 1
+      framework:
+        type: string
+        description: Present only if the repo has one.
+      package_manager:
+        type: string
+        minLength: 1
+      commands:
+        type: object
+        additionalProperties: false
+        required:
+          - build
+          - test
+        properties:
+          build:
+            type: string
+            minLength: 1
+          test:
+            type: string
+            minLength: 1
+          lint:
+            type: string
+            minLength: 1
+          generate:
+            type: string
+            minLength: 1
+            description: Команда регенерации сгенерированного кода (gazelle и т.п.), если есть.
+          arch:
+            type: string
+            description: >
+              Команда проверки архитектурных границ, e.g. «go test ./arch/...»;
+              отсутствует — строки в секции качества нет.
+      quality:
+        type: array
+        minItems: 1
+        description: >
+          Команды качества вне стандартного lint/test, e.g. «`gofmt` applied»;
+          рендерятся списком в ai/build.md; отсутствует или пуст — списка нет.
+        items:
+          type: string
+          minLength: 1
+      config:
+        type: object
+        additionalProperties: false
+        description: >
+          Конфигурация окружения для секции «Конфигурация» в ai/build.md (T24):
+          env-доктрина, секреты, деплой. Отсутствует или все ключи пусты —
+          секция не рендерится вовсе, даже заголовка.
+        properties:
+          env:
+            type: array
+            items:
+              type: string
+              minLength: 1
+            description: >
+              env-доктрина: структура env-файлов, обязательные переменные,
+              e.g. «шаблон env-файлов в .env.example; локальные значения
+              не коммитятся».
+          secrets:
+            type: array
+            items:
+              type: string
+              minLength: 1
+            description: >
+              Доктрина секретов, e.g. «секреты — только через менеджер
+              секретов; в репе ссылки, не значения».
+          deploy:
+            type: array
+            items:
+              type: string
+              minLength: 1
+            description: >
+              Правила деплоя, e.g. «изменения окружения — коммитом в
+              манифесты/чарты».
+  modules:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - kind
+        - description
+      properties:
+        path:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum: [service, cli, lib]
+        description:
+          type: string
+          minLength: 1
+          description: >
+            Однострочное назначение модуля — для ревью профиля человеком;
+            в module-index не рендерится.
+        rules:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: >
+            Per-module правила агента — рендерятся в вложенный
+            `<module>/AGENTS.md` при включённом таргете module-agents
+            (subtree scoping). Только non-inferable.
+        add_new_to:
+          type: string
+          minLength: 1
+          description: >
+            Куда в этой зоне добавлять новый код (модуль/пакет/каталог),
+            e.g. "svc/api/internal". Рендерится колонкой «Куда добавлять
+            новое» в ai/module-index.md; пусто — прочерк, колонка остаётся.
+  conventions:
+    type: object
+    additionalProperties: false
+    required:
+      - docs_layout
+      - adr_style
+      - contracts_format
+    properties:
+      docs_layout:
+        type: string
+        enum: [existing, recommended]
+      adr_style:
+        type: string
+        minLength: 1
+        description: e.g. numbered (adr-NNN in docs/wiki/decisions)
+      contracts_format:
+        type: string
+        minLength: 1
+        description: e.g. markdown-by-domain
+      contracts_map:
+        type: string
+        enum: [generate, pointer, skip]
+        description: >
+          generate (default): ai/contracts-map.md with the full status table.
+          pointer: file renders as a bare pointer list, no second index —
+          use when the client's docs map already indexes contracts (S-2).
+          skip: not rendered at all (reason in the run report).
+      contracts_sources:
+        type: array
+        description: >
+          Явные контрактные источники с нестандартными именами — передаются
+          сканеру машинных контрактов (analyzers/contracts.discover) как
+          extra_sources на шаге инвентаризации. Принимаются все пять
+          семейств (kind: openapi | proto | graphql | json-schema |
+          postman) независимо от расширения файла; стандартные имена
+          (openapi.*, swagger.*, *.proto, *.graphql, *.schema.json,
+          *.postman_collection.json) находятся сканером сами — здесь
+          перечисляется только то, что он по имени не увидит.
+        items:
+          type: object
+          additionalProperties: false
+          required: [path, kind]
+          properties:
+            path:
+              type: string
+              minLength: 1
+              description: rel-путь источника от корня репы (e.g. schema/api.json)
+            kind:
+              type: string
+              minLength: 1
+              description: >
+                семейство контракта: openapi | proto | graphql | json-schema |
+                postman — сканер разбирает файл согласно kind; неизвестное семейство
+                даёт честную запись с диагностикой, не OpenAPI-миспарс
+      docs_map_path:
+        type: string
+        minLength: 1
+        description: >
+          Required with docs_layout: existing — path of the client's own
+          documentation map (from the scan, e.g. docs/wiki/_index.md);
+          generated Navigation links to it. Omitted with docs_layout:
+          recommended.
+      commit_style:
+        type: string
+        minLength: 1
+        description: >
+          Конвенция коммитов — свободная формулировка владельца (e.g.
+          "conventional commits: type(scope): subject, повелительное
+          наклонение"); строкой в секции «Фиксация результата» ai/workflow.md
+          (T29). Не задана — строки в секции нет, дефолтная конвенция не
+          выдумывается.
+      artifact_policy:
+        type: array
+        minItems: 1
+        description: >
+          Правила фиксации результата задачи (T29), e.g. «результат задачи —
+          запись в docs/wiki/todo/<topic>.md». Свободные строки — структура
+          правила непредсказуема; рендерятся списком в секции «Фиксация
+          результата» ai/workflow.md. Отсутствует или пуст — списка в секции
+          нет.
+        items:
+          type: string
+          minLength: 1
+      code_navigation:
+        type: string
+        description: >
+          Инструмент навигации по коду, e.g. «CodeGraph MCP»; строкой в
+          секции навигации; отсутствует — строки нет.
+      docs_tooling:
+        type: array
+        minItems: 1
+        description: >
+          Инструменты документирования, e.g. «docs-diataxis»; рендерятся
+          списком; отсутствует или пуст — списка нет.
+        items:
+          type: string
+          minLength: 1
+  forbidden_zones:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - path
+        - rule
+      properties:
+        path:
+          type: string
+          minLength: 1
+        rule:
+          type: string
+          minLength: 1
+          description: e.g. do-not-edit
+        machine_deny:
+          type: boolean
+          description: >
+            Запрет записи на уровне машинных guard-механизмов (path deny
+            правил харнеса), а не только prose-правилом; true — зона
+            защищается технически, не только текстом.
+  targets:
+    type: array
+    items:
+      type: string
+      enum: [agents-md, module-index, contracts-map, docs-map, risks, owners, build, testing, granularity, workflow, review, evidence, task-card, claude-shim, module-agents, cursor-rules, copilot-instructions, architecture, glossary, adr-template, on-demand-skills, orchestration, conduct]
+    uniqueItems: true
+    description: >
+      What this adapter version can render at all (capability declaration,
+      not a per-run choice); one name per RENDER_TARGETS entry plus opt-ins
+      (claude-shim — vendor-shim, module-agents — nested per-module
+      AGENTS.md, cursor-rules/copilot-instructions — scoped rules T16).
+      contracts-map не рендерится без явного
+      conventions.contracts_map, независимо от этого списка. workflow —
+      опт-ин: каркас конвейера рендерится только при явном «workflow» здесь.
+      cursor-rules/copilot-instructions — опт-ин: границы и forbidden zones
+      рендерятся в .cursor/rules/scaffold.mdc (globs) /
+      .github/instructions/scaffold.instructions.md (applyTo) только при
+      явном имени здесь; без модулей и forbidden zones — скип с причиной.
+      architecture/glossary/adr-template — опт-ины слоя знаний (T18):
+      каркасы ARCHITECTURE.md, DOMAIN.md и docs/decisions/ADR-0001-<slug>.md
+      (slug из meta.name) рендерятся только при явном имени здесь;
+      adr-template при docs_layout: existing скипается — чужой docs-корень
+      не трогаем. on-demand-skills — опт-ин пакета клиентских скиллов
+      (T19): каркасы .agents/skills/<name>/SKILL.md рендерятся только при
+      явном имени здесь И непустом on_demand_skills. Per-target human
+      skips with reasons live in target_skips.
+  conduct:
+    type: object
+    additionalProperties: false
+    description: >
+      Опт-ин регламент агента с машинным принуждением (таргет conduct):
+      машинный источник правил .scaffold/conduct.runtime.json, проза
+      ai/conduct.md, хук claude-code и CI-аудит. Отсутствует — регламент
+      не рендерится; секция без «conduct» в targets — ошибка load_profile,
+      conduct требует task-card (allOf-правило ниже).
+    properties:
+      ask:
+        type: array
+        uniqueItems: true
+        description: >
+          Действия, требующие явного согласия владельца перед выполнением
+          (ask, не deny — ядро чрезмерно строгим не делается). Пусто или
+          отсутствует — правила согласования не генерируются.
+        items:
+          type: string
+          enum: [commit, push, merge]
+  on_demand_skills:
+    type: array
+    uniqueItems: true
+    description: >
+      On-demand skills клиента (T19): имена каркасов процедур, каждый
+      рендерится в .agents/skills/<name>/SKILL.md — только вместе с
+      «on-demand-skills» в targets. Процедуры живут в скиллах, не в
+      always-on контексте AGENTS.md. Список сокращённого в профиле —
+      лишние скиллы retired на update. Перечень имён закрытый; новое
+      имя — изменение схемы, а не молчаливое расширение.
+    items:
+      type: string
+      enum: [release, db-migration]
+  risks:
+    type: array
+    description: >
+      Known risks, source of truth for ai/risks.md (S-3, one-model T22):
+      update re-renders deterministically from here — edit the profile, not
+      the file, or the next update conflicts. Unstructured findings live in
+      the intake dir docs/wiki/todo/risks/<topic>.md; a closed task's verdict
+      moves reusable lessons here (triad), one-off fixes stay in intake.
+      Seeded from the scan/interview at the init gate.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - symptom
+        - cause
+        - fix
+        - status
+      properties:
+        id:
+          type: string
+          minLength: 1
+          description: e.g. E-001
+        area:
+          type: string
+          minLength: 1
+          description: >
+            Thematic section heading in ai/risks.md, e.g. "Инфраструктура
+            и деплой". Omitted risks group under "Прочее".
+        title:
+          type: string
+          minLength: 1
+          description: >
+            Short headline after the id, e.g. "vault CLI с хоста читает
+            чужой Vault".
+        symptom:
+          type: string
+          minLength: 1
+          description: >
+            Triad slot 1 — где проявится (paths/scripts where the risk
+            shows up). Key name kept from the flat-table model for profile
+            compatibility; the Russian label lives in the template.
+        cause:
+          type: string
+          minLength: 1
+          description: >
+            Triad slot 2 — последствие (what breaks / how it misleads).
+        fix:
+          type: string
+          minLength: 1
+          description: >
+            Triad slot 3 — как проверить (how to detect/rule out).
+        status:
+          type: string
+          minLength: 1
+          description: open | workaround | fixed
+        review_when:
+          type: string
+          minLength: 1
+          description: >
+            Re-review condition (условие пересмотра), e.g. "≥3 сервиса на
+            общей схеме конфига". Rendered as a fourth bullet when present.
+  target_skips:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - target
+        - reason
+      properties:
+        target:
+          type: string
+          enum: [agents-md, module-index, contracts-map, docs-map, risks, owners, build, testing, granularity, workflow, review, evidence, task-card, claude-shim, module-agents, cursor-rules, copilot-instructions, architecture, glossary, adr-template, on-demand-skills, orchestration]
+        reason:
+          type: string
+          minLength: 1
+          description: >
+            Verbatim into the run report, e.g. "augment: рукописный
+            AGENTS.md остаётся". Skipped targets are not rendered and not
+            written; update later proposes them instead of writing.
+  skip:
+    type: array
+    items:
+      type: string
+    description: >
+      Zones excluded by the human at the profile gate. The generator does not
+      create these; the run report notes "skipped by human decision".
+  adopt_waivers:
+    type: array
+    description: >
+      Отказы человека на гейте профиля (adopt handover): все блоки
+      рукописного AGENTS.md с этим заголовком (регистр и пробелы не важны)
+      и их вложенные подблоки разрешено не переносить в новый AGENTS.md —
+      проверка генератора на потерю строк снимается. Причина обязательна:
+      отказ вносится человеком, не агентом. Отказ, не совпавший ни с одним
+      блоком, попадает в отчёт и ошибкой не считается. Снапшот
+      .scaffold/preserved/AGENTS.orig.md от этого не страдает — он архив.
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - reason
+      properties:
+        title:
+          type: string
+          minLength: 1
+          description: Заголовок блока рукописного AGENTS.md.
+        reason:
+          type: string
+          minLength: 1
+          description: Причина отказа — дословно в отчёт генератора.
+allOf:
+  # Schema-level enforcement of the on-demand-skills opt-in gate (T19):
+  # a non-empty on_demand_skills list without "on-demand-skills" in targets
+  # is a contradictory profile — the human either opted in or left no list.
+  - if:
+      required:
+        - on_demand_skills
+      properties:
+        on_demand_skills:
+          type: array
+          minItems: 1
+    then:
+      properties:
+        targets:
+          contains:
+            const: on-demand-skills
+  # Orchestration opt-in gate: lead-only mode without the orchestration
+  # target or without a docs-reader role is a contradictory profile — the
+  # lead cannot read docs through a subordinate that is not declared, and
+  # nothing would render for the mode.
+  - if:
+      required:
+        - orchestration
+      properties:
+        orchestration:
+          type: object
+          properties:
+            mode:
+              const: lead-only
+    then:
+      properties:
+        targets:
+          contains:
+            const: orchestration
+        orchestration:
+          required:
+            - roles
+          properties:
+            roles:
+              contains:
+                const: docs-reader
+  # Enforcement harness must be declared in harnesses: a capability made
+  # mandatory on a harness the client does not use is an unsatisfiable
+  # requirement (one rule per harness — draft-07 has no cross-array join).
+  - if:
+      required:
+        - harness_enforcement
+      properties:
+        harness_enforcement:
+          contains:
+            type: object
+            properties:
+              harness:
+                const: claude-code
+    then:
+      properties:
+        harnesses:
+          contains:
+            const: claude-code
+  - if:
+      required:
+        - harness_enforcement
+      properties:
+        harness_enforcement:
+          contains:
+            type: object
+            properties:
+              harness:
+                const: opencode
+    then:
+      properties:
+        harnesses:
+          contains:
+            const: opencode
+  - if:
+      required:
+        - harness_enforcement
+      properties:
+        harness_enforcement:
+          contains:
+            type: object
+            properties:
+              harness:
+                const: kilo
+    then:
+      properties:
+        harnesses:
+          contains:
+            const: kilo
+  - if:
+      required:
+        - harness_enforcement
+      properties:
+        harness_enforcement:
+          contains:
+            type: object
+            properties:
+              harness:
+                const: dsh
+    then:
+      properties:
+        harnesses:
+          contains:
+            const: dsh
+  # Conduct opt-in gate: the write gate reads task cards, so conduct
+  # without the task-card target is a contradictory profile (nothing to
+  # gate on). The target_skips half of the same gate is a load_profile
+  # check — draft-07 has no cross-array join for it either.
+  - if:
+      properties:
+        targets:
+          contains:
+            const: conduct
+    then:
+      properties:
+        targets:
+          contains:
+            const: task-card

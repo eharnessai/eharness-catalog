@@ -1,0 +1,37 @@
+<!-- scaffold: generated v{{ scaffold_version }} from task-card.j2; ручные правки обнаруживаются на update -->
+
+# Карточка задачи — {{ meta.name }}
+
+| id |  |
+|---|---|
+| goal |  |
+| input_revision |  |
+| scope |  |
+| out_of_scope |  |
+| write_scope |  |
+| contracts_affected |  |
+| state |  |
+| attempt |  |
+| decision_revision |  |
+| read_scope |  |
+| decisions_fixed |  |
+| decisions_delegated |  |
+| decisions_escalate |  |
+{% if evidence_handoff %}
+| acceptance | {{ evidence_handoff.acceptance_criteria }} |
+| depends_on | {{ evidence_handoff.blocker }} |
+{% else %}
+| acceptance |  |
+| depends_on |  |
+{% endif %}
+| tokens_in |  |
+| tokens_out |  |
+| duration |  |
+| review_rounds |  |
+| rework_rounds |  |
+| files_changed |  |
+| scope_violations |  |
+| owner_interventions |  |
+| outcome |  |
+
+Правила задачи — в ai/review.md.

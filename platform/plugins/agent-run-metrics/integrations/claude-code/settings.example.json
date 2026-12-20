@@ -1,0 +1,29 @@
+{
+  "env": {
+    "AGENT_METRICS_PUSHGATEWAY": "https://metrics.example.com/push"
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node ~/.claude/hooks/agent-metrics/push-metrics.mjs", "async": true, "timeout": 30 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node ~/.claude/hooks/agent-metrics/push-metrics.mjs", "async": true, "timeout": 30 }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node ~/.claude/hooks/agent-metrics/push-metrics.mjs", "async": true, "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}

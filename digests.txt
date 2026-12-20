@@ -1,0 +1,9 @@
+platform/plugins/agent-run-metrics	ghcr.io/eharnessai/eharness-oss/catalog/agent-run-metrics@sha256:e405e009b1f6007ed3e841b158027f7611c1a06f3a9a79d8f8c96140e2595a63
+platform/plugins/scaffold	ghcr.io/eharnessai/eharness-oss/catalog/scaffold@sha256:b2c4f1d8ea5d26170300478812aca32de6130247c546c7bb0585a5acfbfddfa1
+platform/plugins/superpowers	ghcr.io/eharnessai/eharness-oss/catalog/superpowers@sha256:f4f8701c018d70b81868cb6e1fb91a21da3f05eec16e79080e6c0b0c2217cdde
+platform/skills/deslop	ghcr.io/eharnessai/eharness-oss/catalog/deslop@sha256:348e3bc04128869e36af4dec2947dd32070b77e551b326f6e87860d3de9de5ac
+platform/skills/docs-diataxis	ghcr.io/eharnessai/eharness-oss/catalog/docs-diataxis@sha256:ba97c89e95747718cae99d94fb61ad1506808b611ab19cdaf3a8b707740e0024
+platform/skills/humanizer	ghcr.io/eharnessai/eharness-oss/catalog/humanizer@sha256:b5874fb0be0faca9574f9f342839182adb5305e8212980e47f67e135739738a8
+platform/skills/humanizer-ru	ghcr.io/eharnessai/eharness-oss/catalog/humanizer-ru@sha256:92d98a3336c7978f955945204a48e89f69cf8438a588dd8f9600c8720fa6d0ac
+platform/skills/iac-security-review	ghcr.io/eharnessai/eharness-oss/catalog/iac-security-review@sha256:7eacd46d3573183777689252e4f9d09c58e1dfc1b1976843fe5f34ac49854bba
+platform/skills/record-skill	ghcr.io/eharnessai/eharness-oss/catalog/record-skill@sha256:f122438fe6b16d7e56d662d3f70a1285aca553e30eab9f5ef51b5ec866a8b76b

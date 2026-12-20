@@ -1,0 +1,7 @@
+{
+  "name": "agent-run-metrics",
+  "description": "Счётчики агент-прогонов (токены/стоимость/инструменты/длительность) в ваш мониторинг: PushGateway/VictoriaMetrics + Grafana. OpenCode live-плагин + Claude Code hooks.",
+  "version": "0.2.0",
+  "sourceCommit": "ede8a9c",
+  "license": "Apache-2.0"
+}

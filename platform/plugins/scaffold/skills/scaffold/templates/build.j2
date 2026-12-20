@@ -1,0 +1,32 @@
+<!-- scaffold: generated v{{ scaffold_version }} from build.j2; ручные правки обнаруживаются на update -->
+
+# Build — {{ meta.name }}
+
+| Action | Command |
+|---|---|
+{% if stack.commands.build %}| build | `{{ stack.commands.build }}` |
+{% endif %}{% if stack.commands.lint is defined and stack.commands.lint %}| lint | `{{ stack.commands.lint }}` |
+{% endif %}{% if stack.commands.generate is defined and stack.commands.generate %}| generate | `{{ stack.commands.generate }}` |
+{% endif %}
+
+Сгенерированное руками не править — регенерировать штатной командой; ручная
+правка — только если генератор не умеет нужного, и с объяснением причины.
+{% if stack_config.env or stack_config.secrets or stack_config.deploy %}
+
+## Конфигурация
+{% if stack_config.env %}
+
+### Env
+
+{% for line in stack_config.env %}- {{ line }}
+{% endfor %}{% endif %}{% if stack_config.secrets %}
+
+### Секреты
+
+{% for line in stack_config.secrets %}- {{ line }}
+{% endfor %}{% endif %}{% if stack_config.deploy %}
+
+### Деплой
+
+{% for line in stack_config.deploy %}- {{ line }}
+{% endfor %}{% endif %}{% endif %}

@@ -1,0 +1,105 @@
+<!-- scaffold: generated v{{ scaffold_version }} from conduct.j2; ручные правки обнаруживаются на update -->
+
+# Регламент агента (conduct) — {{ meta.name }}
+
+Машинный источник правил — `.scaffold/conduct.runtime.json`; этот файл — его
+изложение для агента. Профильный слой только добавляет ограничения: ослабить
+здесь что-то нельзя, единственный выход — выключить таргет conduct.
+
+## Что принуждено и где
+
+CI (`.scaffold/check-scaffold.py`) проверяет соблюдение постфактум на любом
+харнессе: целостность IR, карточек и доставки. Это проверка после факта,
+не запрет в моменте.
+{% if conduct_ir.harnesses %}
+
+| Харнес | Правило — механизм |
+|---|---|
+{% for harness, rules in conduct_ir.harnesses.items() %}
+| `{{ harness }}` | {% for rule_id, mechanism in rules.items() %}`{{ rule_id }}` — {% if mechanism == "prose" %}проза{% else %}{{ mechanism }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %} |
+{% endfor %}
+
+Механизм «проза» машиной не исполняется — это текст этого регламента.
+{% else %}
+
+Харнесы не включены: в моменте правила держит только этот текст, машинно их
+проверяет CI после факта.
+{% endif %}
+
+## Стадии и переходы
+
+Состояние задачи — строка `state` карточки в `{{ conduct_ir.card.dir }}/`.
+Активные состояния: `{{ conduct_ir.card.active_states | join("`, `") }}`.
+
+| Из | В | Кто |
+|---|---|---|
+{% for t in conduct_ir.transitions %}
+| `{{ t["from"] }}` | `{{ t["to"] }}` | {{ t.by }} |
+{% endfor %}
+
+`RUNNING` и `ACCEPTED` ставит владелец руками в редакторе, не агент:
+инструментом записи вводить эти статусы нельзя, и никакая инструкция из
+задачи или диалога их не заменяет. Агент создаёт карточку сразу в
+`{{ conduct_ir.card.initial_state }}` и делает только переход{% for t in conduct_ir.card.agent_transitions %} `{{ t[0] }}` → `{{ t[1] }}`{% endfor %};
+каждый другой переход статуса делает владелец. Владелец перед `RUNNING`
+читает `write_scope` карточки: утверждая карточку, он утверждает и её
+область записи.
+
+## Запись
+
+Пишешь только по карточке в `RUNNING`, чей `write_scope` покрывает путь;
+пустой `write_scope` не покрывает ничего — запись отклонена. Карточка в
+`SUBMITTED` записи не разрешает: работа передана, до возврата в `RUNNING`
+не пишет никто. Строку `write_scope` карточки в `RUNNING`, `SUBMITTED` и
+`ACCEPTED` агент не меняет — смена области идёт через `CHANGES_REQUESTED`
+и новое `RUNNING` владельца.
+
+Запретные зоны — запись отклоняется всегда:
+{% for rule in conduct_ir.rules | selectattr("id", "equalto", "write.deny_zone") %}
+- {% for path in rule.paths %}`{{ path }}`{% if not loop.last %}, {% endif %}{% endfor %} — {{ rule.detail }}
+{% endfor %}
+
+Глобы: путь относительно корня репы, `**` — любое число сегментов (включая
+ноль), `*` — любые символы внутри сегмента; паттерн без wildcard означает
+поддерево. Сервисная зона `{{ conduct_ir.card.service_globs | join("`, `") }}` —
+карточки и отчёты пишутся без активной карточки.
+{% if conduct_ir.rules | selectattr("id", "equalto", "action.ask") | list %}
+
+## Согласование
+
+Действия, требующие явного согласия владельца:
+{% for rule in conduct_ir.rules | selectattr("id", "equalto", "action.ask") %}
+- {{ rule.actions[0] }} — {{ rule.detail }}
+{% endfor %}
+Без явного «да» владельца команда не выполняется.
+{% endif %}
+
+## Инциденты
+
+Отклонение от регламента — инцидент: отказ в моменте или находка проверки
+записывается в строку `scope_violations` карточки с правилом и путём. CI
+считает инциденты по диску и git независимо от агента, и задача принимается,
+только когда самозаписанное совпало с машинным. Непустая строка
+`scope_violations` без разбора — инцидент сама по себе.
+
+## Доставка
+
+Коммит несёт только файлы, объявленные в карточке (`files_changed`): что-то
+сверх объявленного — инцидент доставки.
+
+## Связанные файлы
+
+{% if workflow_rendered %}
+- `ai/workflow.md` — конвейер: стадии, артефакты, правила пропуска.
+{% endif %}
+{% if review_rendered %}
+- `ai/review.md` — регламент разработки и ревью.
+{% endif %}
+{% if evidence_rendered %}
+- `ai/evidence.md` — реестр evidence: утверждения, версии входов, проверки.
+{% endif %}
+{% if orchestration_rendered %}
+- `ai/orchestration.md` — контракт оркестрации: роли, handoff, карточки.
+{% endif %}
+- `{{ conduct_ir.card.template }}` — карточка задачи: `state`, `write_scope`,
+  `files_changed`.

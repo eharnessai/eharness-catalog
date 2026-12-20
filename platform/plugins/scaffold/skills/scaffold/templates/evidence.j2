@@ -1,0 +1,33 @@
+<!-- scaffold: generated v{{ scaffold_version }} from evidence.j2; ручные правки обнаруживаются на update -->
+
+# Реестр evidence — {{ meta.name }}
+
+Статусы — канон определений в ai/review.md:
+CONFIRMED — проверка выполнена, версия входов и доказательство записаны.
+HYPOTHESIS — сформулировано, не проверено.
+UNVERIFIED — проверка не выполнена (не выдумка и не обвинение; утверждение
+не удаляется молча).
+REFUTED — проверка опровергла.
+
+| ID | Проверка | Ожидание | Факт | Exit | Лог | Версия входов | Статус |
+|---|---|---|---|---|---|---|---|
+{% for claim in evidence_claims %}
+| {{ claim.claim_id }} | `{{ claim.check }}` | {{ claim.expected }} | {{ claim.actual }} | {{ claim.exit_code }} | `{{ claim.log_path }}` | {{ claim.input_version }} | {{ claim.status }} |
+{% else %}
+| _записей нет_ |  |  |  |  |  |  |  |
+{% endfor %}
+{% if process_claims_require_evidence %}
+
+Целостность: log_path существует; CONFIRMED имеет exit_code и input_version;
+input_version не устарел относительно HEAD. Проверяет
+.scaffold/check-scaffold.py.
+{% endif %}
+{% if evidence_handoff %}
+
+## Handoff
+
+{% if evidence_handoff.goal %}Цель: {{ evidence_handoff.goal }}
+{% endif %}{% if evidence_handoff.acceptance_criteria %}Критерий готовности: {{ evidence_handoff.acceptance_criteria }}
+{% endif %}{% if evidence_handoff.blocker %}Блокер: {{ evidence_handoff.blocker }}
+{% endif %}{% if evidence_handoff.next_action %}Следующее действие: {{ evidence_handoff.next_action }}
+{% endif %}{% endif %}

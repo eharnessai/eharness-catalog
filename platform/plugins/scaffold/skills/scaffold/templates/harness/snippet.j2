@@ -1,0 +1,11 @@
+<!-- scaffold: generated v{{ scaffold_version }} from harness/snippet.j2; ручные правки обнаруживаются на update -->
+{% for fragment in fragments %}
+## {{ fragment.capability }}
+
+Вставить в: `{{ fragment.target }}`{% if fragment.target_note %} — {{ fragment.target_note }}{% endif %}
+
+```json
+{{ fragment.data | tojson }}
+```
+
+{% endfor %}

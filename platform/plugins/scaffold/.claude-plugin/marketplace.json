@@ -1,0 +1,15 @@
+{
+  "name": "scaffold-dev",
+  "description": "Development marketplace for the scaffold plugin",
+  "owner": {
+    "name": "skills-catalog"
+  },
+  "plugins": [
+    {
+      "name": "scaffold",
+      "description": "Generate and maintain AI-development scaffolding (AGENTS.md, module index, docs map, contracts map, known-risks) in a client repository from an approved scaffold.profile.yaml",
+      "version": "0.4.1",
+      "source": "./"
+    }
+  ]
+}

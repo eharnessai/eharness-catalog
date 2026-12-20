@@ -1,0 +1,26 @@
+<!-- scaffold: generated v{{ scaffold_version }} from risks.j2; ручные правки обнаруживаются на update -->
+
+# Known risks — {{ meta.name }}
+
+## Как риск сюда попадает
+
+1. Находка → intake-файл `docs/wiki/todo/risks/<тема>.md` (свободная форма).
+2. Задача закрывается → по каждой записи intake-файла вердикт:
+   - переиспользуемый урок → запись сюда, в тематическую секцию, триадой;
+   - разовый фикс без урока → остаётся в intake-файле, файл → archive.
+3. Без вердикта задача не закрыта.{% if workflow_rendered %} Регламент
+   закрытия задач и жизнь артефактов — `ai/workflow.md`.{% endif %}
+
+{% for area, area_risks in risks | groupby('area') %}{% if not loop.first %}{{ "\n" }}{% endif %}{# пустую строку между секциями ставим вручную: trim_blocks съедает перевод строки после тега #}## {{ area }}
+
+{% for risk in area_risks %}{% if not loop.first %}{{ "\n" }}{% endif %}{# тот же ручной перенос: без него записи рисков слипаются в один блок #}### {{ risk.id }}{% if risk.title %} — {{ risk.title }}{% endif %} ({{ risk.status }})
+
+- **Где проявится:** {{ risk.symptom }}
+- **Последствие:** {{ risk.cause }}
+- **Как проверить:** {{ risk.fix }}
+{% if risk.review_when %}- **Пересмотреть, когда:** {{ risk.review_when }}
+{% endif %}
+{% endfor %}
+{% else %}
+_рисков не зарегистрировано: находки копятся в intake-файлах_
+{% endfor %}

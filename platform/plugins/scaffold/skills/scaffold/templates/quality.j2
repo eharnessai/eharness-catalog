@@ -1,0 +1,22 @@
+{#- Definition of Done: profile commands + profile quality lines.
+
+    Every line renders verbatim from the profile (`stack.quality`,
+    `stack.commands.arch`); nothing stack-language-specific is hard-coded
+    here — the per-language idioms are an interview aid in SKILL.md. An
+    empty profile keeps only the minimal section (build / test / lint from
+    the profile commands) without failing the render.
+-#}
+## Definition of Done
+
+- `{{ stack.commands.build }}` and `{{ stack.commands.test }}` pass.
+{% if stack.commands.lint is defined and stack.commands.lint %}
+- `{{ stack.commands.lint }}` passes.
+{% endif %}
+{% for line in stack_quality %}
+- {{ line }}
+{% endfor %}
+{% if arch_command %}
+- `{{ arch_command }}` проходит (границы модулей).
+{% endif %}
+- Scaffold refreshed via scaffold update when modules or docs layout
+  changed.

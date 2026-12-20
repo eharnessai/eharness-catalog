@@ -1,0 +1,101 @@
+<!-- scaffold: generated v{{ scaffold_version }} from review.j2; ручные правки обнаруживаются на update -->
+
+# Процесс разработки и ревью — {{ meta.name }}
+{% if review_independent %}
+
+## Разделение обязанностей
+
+Ревьюер проверяет смысл, достаточность теста и пропуски; повтор команды
+доказывает воспроизводимость, не корректность постановки.
+{% endif %}
+{% if review_stable_baseline %}
+
+## Stable baseline
+
+Приёмка относится к фиксированной версии входов; изменение входов
+инвалидирует зависимые проверки — прогон повторяется на затронутой дельте.
+{% endif %}
+{% if review_levels %}
+
+## Уровни ревью
+
+{% for level in review_levels %}
+### {{ level.name }}
+
+{% if level.applies %}
+- Применяется: {{ level.applies }}
+{% endif %}{% if level.composition %}
+- Состав: {{ level.composition }}
+{% endif %}
+{% endfor %}{% endif %}
+{% if process_closure_first %}
+
+## Закрытие класса
+
+Приоритет — полное закрытие класса дефектов в согласованной области, а не
+одного проявления: перечисли все проявления и способ поиска; исправь общий
+механизм; мигрируй проявления; добавь проверку, ловящую новое проявление
+того же класса. Неограниченный попутный рефакторинг запрещён.
+{% endif %}
+{% if process_tdd_required %}
+
+## TDD
+
+Воспроизводимый дефект: красный тест → правка → зелёный. Для документации
+и генерации красная фаза не создаётся искусственно; невоспроизводимый
+дефект — причина и альтернативное доказательство в evidence.
+{% endif %}
+{% if process_parallel_writer %}
+
+## Параллельность
+
+Один файл — один активный писатель; изменяемые API, схемы и порты
+резервируются; зависимые изменения — последовательно.
+{% endif %}
+{% if process_statuses %}
+
+## Статусы
+
+CONFIRMED — проверка выполнена, версия входов и доказательство записаны.
+HYPOTHESIS — сформулировано, не проверено.
+UNVERIFIED — проверка не выполнена (не выдумка и не обвинение; утверждение
+не удаляется молча).
+REFUTED — проверка опровергла.
+{% endif %}
+{% if process_claims_require_evidence %}
+
+## Подтверждение утверждений
+
+CONFIRMED требует: проверка выполнена и результат сохранён (лог + exit
+code); версия входов (коммит + отпечатки незакоммиченных файлов) записана
+с результатом; статус честный (без проверки — UNVERIFIED). Записи реестра
+проверяет CI (.scaffold/check-scaffold.py): log_path существует, CONFIRMED
+имеет exit_code и input_version, input_version не устарел относительно HEAD.
+{% endif %}
+{% if process_delegation_budget %}
+
+## Делегирование
+
+Бюджет: {{ process_delegation_budget }}{% if not process_delegation_budget.endswith((".", "!", "?")) %}.{% endif %}
+{% endif %}
+{% if escalation_channels or escalation_rule %}
+
+## Эскалация
+
+{% if escalation_channels %}
+Каналы:
+{% for channel in escalation_channels %}
+- {{ channel }}
+{% endfor %}{% if escalation_rule %}
+
+{% endif %}{% endif %}{% if escalation_rule %}
+{{ escalation_rule }}
+{% endif %}{% endif %}
+{% if security_default_access or security_secrets_rule or security_source_rule %}
+
+## Безопасность
+
+{% if security_default_access %}- Доступ: {{ security_default_access }}
+{% endif %}{% if security_secrets_rule %}- Секреты: {{ security_secrets_rule }}
+{% endif %}{% if security_source_rule %}- Источник текста: {{ security_source_rule }}
+{% endif %}{% endif %}

@@ -1,0 +1,65 @@
+{% set descriptions = {
+  "docs-reader": "Сабагент чтения: собирает состояние репы и задач, возвращает сводку с указателями file:line. Использовать для сбора контекста.",
+  "implementer": "Сабагент-исполнитель: выполняет задачу в пределах write_scope карточки, ведёт карточку и пишет отчёт.",
+  "reviewer": "Сабагент-ревьюер: проверяет diff относительно карточки задачи на свежем контексте, файлы не правит.",
+  "lead": "Ведущий контура: раздаёт брифы сабагентам и обрабатывает их отчёты; сам ничего не читает и не правит.",
+} %}
+---
+{% if harness == "claude-code" %}
+name: scaffold-{{ role }}
+description: "{{ descriptions[role] }}"
+{% if role == "lead" %}
+tools: Task
+{% elif role != "implementer" %}
+tools: Read, Grep, Glob
+{% endif %}
+{% if role in role_models %}
+model: "{{ role_models[role] }}"
+{% endif %}
+{% elif harness == "opencode" %}
+description: "{{ descriptions[role] }}"
+{% if role == "lead" %}
+mode: primary
+{% else %}
+mode: subagent
+{% endif %}
+{% if role != "implementer" %}
+{# fork 1.18.29-crpt.53 (probe-4a): only the singular `permission` map is
+   honoured — a deny removes the tool; the `permissions` list form is not
+   parsed: its restrictions are silently absent. #}
+permission:
+  edit: deny
+  write: deny
+  bash: deny
+{% if role != "lead" %}
+  task: deny
+{% endif %}
+{% endif %}
+{% if role in role_models %}
+model: "{{ role_models[role] }}"
+{% endif %}
+{% elif harness == "kilo" %}
+description: "{{ descriptions[role] }}"
+{% if role == "lead" %}
+mode: primary
+{% else %}
+mode: subagent
+{% endif %}
+{% if role != "implementer" %}
+permission:
+  edit: deny
+  write: deny
+  bash: deny
+{% if role == "lead" %}
+  read: allow
+  task: allow
+{% endif %}
+{% endif %}
+{% if role in role_models %}
+model: "{{ role_models[role] }}"
+{% endif %}
+{% endif %}
+---
+<!-- scaffold: generated v{{ scaffold_version }} from harness/agent.j2; ручные правки обнаруживаются на update -->
+
+{% include body_template %}

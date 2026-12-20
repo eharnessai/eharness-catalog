@@ -1,0 +1,14 @@
+{
+  "name": "scaffold",
+  "description": "Generate and maintain AI-development scaffolding (AGENTS.md, module index, docs map, contracts map, known-risks) in a client repository from an approved scaffold.profile.yaml",
+  "version": "0.5.0",
+  "license": "MIT",
+  "keywords": [
+    "scaffolding",
+    "agents-md",
+    "module-index",
+    "docs-map",
+    "contracts-map",
+    "known-risks"
+  ]
+}

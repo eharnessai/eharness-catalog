@@ -1,0 +1,117 @@
+<!-- scaffold: generated v{{ scaffold_version }} from agents-md.j2; ручные правки обнаруживаются на update -->
+
+# {{ meta.name }} — agent rules
+
+## Session Start
+
+Работать из корня git-репозитория. Перед любыми изменениями:
+
+```bash
+pwd
+git rev-parse --show-toplevel
+git status --short --branch
+```
+
+{% if orchestration_mode == "lead-only" %}
+Ведущий файлы репы сам не читает.
+{% else %}
+Порядок чтения — по необходимости: `ai/module-index.md`, когда задача пересекает
+границы модулей; файлы `ai/` — по колонке «когда читать» в Navigation; ближайший
+вложенный `AGENTS.md` — при работе в его поддереве.
+{% endif %}
+
+{% if session_skills %}
+- При старте сессии вызвать скиллы: {% for skill in session_skills %}`{{ skill }}`{{ ", " if not loop.last }}{% endfor %}.
+{% endif %}
+{% if code_navigation %}
+- Навигация по коду: {{ code_navigation }}
+{% endif %}
+- Правки только в рамках задачи; файлы вне карты модулей — с явного
+  подтверждения.
+- Чужие незакоммиченные изменения молча не откатывать.
+- Коммит и push — только если указаны в задаче или согласованном плане;
+  в основную ветку — никогда.
+{% if conduct_rendered %}
+- Запись — только по карточке в `RUNNING` и в её `write_scope`; `RUNNING` и `ACCEPTED` ставит владелец; регламент — `ai/conduct.md`.
+{% endif %}
+
+## Commands
+
+| Action | Command |
+|---|---|
+| build | `{{ stack.commands.build }}` |
+| test | `{{ stack.commands.test }}` |
+{% if stack.commands.lint is defined and stack.commands.lint %}| lint | `{{ stack.commands.lint }}` |
+{% endif %}
+
+{{ stack_line }}.
+
+## Boundaries
+
+{% for zone in forbidden_zones %}
+- `{{ zone.path }}` — {{ zone.rule }}.
+{% endfor %}
+{% for zone in skip %}
+- `{{ zone }}` — excluded by human decision (not scanned, not generated).
+{% endfor %}
+
+Generated files (`ai/`{% if docs_layout != "existing" %}, `docs/_index.md`{% endif %}) belong to the scaffold: hand edits
+to them are detected and will conflict on the next update.
+{% if preserved %}
+
+## Preserved
+
+Non-inferable rules kept from the previous hand-written AGENTS.md (adopt
+handover); the generator cannot re-derive them — edit freely, update will
+flag conflicts.
+
+{% for section in preserved %}
+### {{ section.title }}
+
+{{ section.content }}
+{% if not loop.last %}
+
+{% endif %}
+{% endfor %}
+{% endif %}
+
+{% if orchestration_mode == "lead-only" %}
+## Роли
+
+- Ведущий делает три вещи: принимает запросы владельца, разбирается и раздаёт
+  распоряжения сабагентам, обрабатывает их отчёты.
+- Его единственный инструмент — постановка задач сабагентам: файлы не читает,
+  ничего не правит, команды и git не запускает, не читает даже карточки задач
+  и отчёты.
+- Архитектурная картина и доказательства — от `docs-reader` саммари с
+  указателями `file:line`; сам `ai/*`, карту документации и ADR не читает.
+- Пока сабагенты работают, ведущий свободен и отвечает владельцу — если
+  харнесс запускает сабагентов фоново; синхронный запуск заставляет ждать.
+{% if orchestration_rendered %}
+- Контракт оркестрации — `ai/orchestration.md`.
+{% endif %}
+{% for agent in agent_files %}
+- `{{ agent.path }}` — сабагент `{{ agent.role }}`.
+{% endfor %}
+
+{% endif %}
+## Navigation
+
+{% for file in generated_files %}
+- `{{ file.path }}` — {{ file.purpose }}.
+{% endfor %}
+{% if docs_map_path %}
+- `{{ docs_map_path }}` — карта документации репы (существующая, не генерируется): первое действие для навигации по докам.
+{% endif %}
+{% if skill_files %}
+
+## Skills
+
+Процедуры живут в скиллах, а не в этом контексте: при релевантной задаче вызывай скилл по имени — каркас загружается по запросу.
+
+{% for skill in skill_files %}
+- `{{ skill.path }}` — скилл «{{ skill.name }}»: процедура; описание применения — в самом скилле.
+{% endfor %}
+{% endif %}
+
+{% include "quality.j2" %}

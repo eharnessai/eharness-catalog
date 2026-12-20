@@ -1,0 +1,19 @@
+<!-- scaffold: generated v{{ scaffold_version }} from granularity.j2; ручные правки обнаруживаются на update -->
+
+# Task granularity — {{ meta.name }}
+{% if granularity_levels %}
+
+## Пирамида декомпозиции
+
+| Уровень | Размер | Единица | Файлов в задаче | AC | Гейт | Артефакт |
+|---|---|---|---|---|---|---|
+{% for level in granularity_levels %}| {{ level.name }} | {{ level.size }} | {{ level.unit }} | {{ level.files }} | {{ level.ac }} | {{ level.gate }} | {{ level.artifact }} |
+{% endfor %}{% endif %}
+
+## Атомарность шага
+
+Шаг отдаётся агенту, когда выполняется всё:
+
+- шаг живёт на одном уровне пирамиды;
+- AC шага проверяются без ручных согласований вне репы;
+- затронутые файлы — в пределах одной зоны (ai/module-index.md).

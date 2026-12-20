@@ -1,0 +1,39 @@
+# Minimal valid profile (scaffold.profile.schema.yaml): the golden-render
+# fixture for the single-source header tests. Adopt mode, recommended docs
+# layout, no opt-in targets (claude-shim / contracts-map / module-agents are
+# exercised by tests that extend this dict); workflow is opted in here so the
+# fixture renders the full static RENDER_TARGETS set (the frame is opt-in).
+meta:
+  name: minimal-client
+  mode: adopt
+stack:
+  language: go
+  package_manager: go modules
+  commands:
+    build: go build ./...
+    test: go test ./...
+    lint: go vet ./...
+modules:
+  - path: svc/api
+    kind: service
+    description: HTTP API service
+conventions:
+  docs_layout: recommended
+  adr_style: numbered (adr-NNN in docs/wiki/decisions)
+  contracts_format: markdown-by-domain
+forbidden_zones:
+  - path: vendor
+    rule: do-not-edit
+targets:
+  - agents-md
+  - module-index
+  - docs-map
+  - risks
+  - owners
+  - build
+  - testing
+  - workflow
+  - review
+  - evidence
+  - task-card
+skip: []
