@@ -65,7 +65,7 @@ The adapter owns transcript aggregation and reuses the core for everything
 else:
 
 - `createTokenProvider` (direct token, then raw token file reread per push),
-- `createPushgatewayClient` (bounded native fetch, bearer header,
+- `createMetricsPushClient` (bounded native fetch, bearer header,
   2xx-or-false delivery),
 - label escaping rules and the shared metric naming vocabulary.
 
@@ -76,7 +76,7 @@ Requirements:
 - No host-side credential discovery: only `AGENT_METRICS_TOKEN` /
   `AGENT_METRICS_TOKEN_FILE`. An explicitly configured token file that is
   missing, empty, or unreadable fails that push.
-- Without `AGENT_METRICS_PUSHGATEWAY` the hook exits cleanly and performs
+- Without `AGENT_METRICS_ENDPOINTS` the hook exits cleanly and performs
   no network I/O.
 - Monitoring stays fail-open: a push failure never fails the agent work.
 
@@ -105,7 +105,7 @@ required before an adapter makes sense.
 ## Configuration contract (shared)
 
 Options: `endpoint`, `job`, `runtime`, `instance`, `labels`, `token`,
-`tokenFile`, `debug`. Environment: `AGENT_METRICS_PUSHGATEWAY`,
+`tokenFile`, `debug`. Environment: `AGENT_METRICS_ENDPOINTS`,
 `AGENT_METRICS_JOB`, `AGENT_METRICS_RUNTIME`, `AGENT_METRICS_INSTANCE`,
 `AGENT_METRICS_LABELS`, `AGENT_METRICS_TOKEN`, `AGENT_METRICS_TOKEN_FILE`,
 `AGENT_METRICS_DEBUG`. Explicit options win over environment. No vendor

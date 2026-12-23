@@ -3,7 +3,7 @@
 Документ заменяет подход со слотами из прежнего анализа. Сохраняем идентичность
 запусков через лейблы `session` (корень) и `subsession` (субсессия), а рост
 кардинальности сдерживаем ограничением набора метрик, удалением завершённых
-групп Pushgateway и агрегацией без session для трендов. Подготовлен 2026-12-18.
+групп метрик и агрегацией без session для трендов. Подготовлен 2026-12-18.
 
 ---
 
@@ -22,7 +22,7 @@
 
 - `name` никогда не принимает аргументы вызова, пути или произвольный текст.
 - Пустое значение `subsession` не пишем. В Prometheus пустой лейбл равен его
-  отсутствию, а в пути группы Pushgateway пустой сегмент создаёт лишний URL.
+  отсутствию, а в пути push-группы пустой сегмент создаёт лишний URL.
 - Субсессия указывает своего корня в `session`. Непосредственный родитель для
   вложенности глубже одного уровня метриками не выражается — при необходимости
   это отдельная задача (трейсы).
@@ -53,13 +53,13 @@
 `agent_tool_duration_seconds_total` — либо переезжают в агрегаты, либо
 перестают нести `session`.
 
-## 3. Pushgateway
+## 3. Push-группы
 
 - Группа основной сессии:
   `/metrics/job/<job>/instance/<host>/session/<id>/project/<name>/runtime/<rt>`
 - Группа субсессии:
   `/metrics/job/<job>/instance/<host>/session/<root_id>/subsession/<id>/project/<name>/runtime/<rt>`
-- В `integrations/common/pushgateway.mjs` добавить DELETE. Группа удаляется при
+- В `integrations/common/metrics-endpoint.mjs` добавить DELETE. Группа удаляется при
   завершении сессии или после idle-интервала, чтобы завершённые серии не
   продолжали скрейпиться.
 
@@ -86,7 +86,7 @@ if (state.isSubsession) labels.subsession = state.sessionID;
 - Убрать `parent_session`.
 - Ограничить состав метрик до списка из раздела 2.
 
-### 4.3. Pushgateway — `integrations/common/pushgateway.mjs`
+### 4.3. Push metrics — `integrations/common/metrics-endpoint.mjs`
 
 - Путь группы строится по новой схеме: `/session/<id>` всегда,
   `/subsession/<id>` только для субсессии.
@@ -147,7 +147,7 @@ if (state.isSubsession) labels.subsession = state.sessionID;
 2. Обновить дашборд и алерты.
 3. Удалить старые серии с `parent_session` и с `session` в URL через
    `/api/v1/admin/tsdb/delete_series`, предварительно сделав экспорт.
-4. Удалить замороженные группы Pushgateway по старой схеме.
+4. Удалить замороженные push-группы по старой схеме.
 
 ## 8. Что сессионные метрики не покрывают
 

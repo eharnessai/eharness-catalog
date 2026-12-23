@@ -61,7 +61,7 @@ const labels = {
 };
 ```
 
-Дальше `pushgateway.mjs:3-10` строит URL группы PushGateway, клея **каждую
+Дальше `metrics-endpoint.mjs:3-10` строит URL push-группы, клея **каждую
 label-пару** сегментом пути:
 
 ```
@@ -92,7 +92,7 @@ if (sessionID) labels.parent_session = String(sessionID); // владелец �
 ```python
 base = f'session="{esc(sid)}"' + "".join(...)
 ...
-url = f"{push_gateway}/metrics/job/agent/instance/{hostname}/session/{esc(sid)}"
+url = f"{metrics_endpoint}/metrics/job/agent/instance/{hostname}/session/{esc(sid)}"
 ```
 
 session id попадает **дважды**: в label-строку каждой метрики (`agent_session_*`,
@@ -173,7 +173,7 @@ agent_run_duration_seconds         × 1 gauge
 - **Обилие «разреженных» серий.** Каждая сессия пушится по 15-секундному
   троттлу и живёт часы или дни. Много коротких/редких серий гоняют мелкие
   чанки — хранилище хранит в основном хвост маргинальных данных.
-- **Серии не деактивируются.** vmagent скрейпит PushGateway каждые 15 с и
+- **Серии не деактивируются.** vmagent скрейпит push-группы каждые 15 с и
   видит все группы, включая завершённые. Пока группа существует, серия «жива»
   и продолжает учитываться в cardinality.
 
@@ -181,8 +181,8 @@ agent_run_duration_seconds         × 1 gauge
 
 1. Лейблы `session`/`parent_session` — значения прямо из session id, никак не
    ограничены (README: «full id, never truncated»).
-2. PushGateway-группы **никогда не удаляются**: в
-   `integrations/common/pushgateway.mjs` есть только POST, DELETE не вызывается
+2. Push-группы **никогда не удаляются**: в
+   `integrations/common/metrics-endpoint.mjs` есть только POST, DELETE не вызывается
    ни для idle, ни для finished сессии. Всякая сессия оставляет постоянную группу
    (а значит и вечную серию в VM) даже после завершения.
 3. Один push **заменяет** всю группу (path включает label-пары), поэтому новая
@@ -245,7 +245,7 @@ subagent:  { runtime, project, slot, agent, subagent }
 - Жёсткая верхняя граница: ≤ 168 × (1 + Σ семейств × значений kind/tool/skill) ×
   (1 + субсессии на run) на `(instance, project, runtime)` — вместо роста,
   пропорционального числу сессий.
-- Группы PushGateway остаются персистентными, но их число ограничено сверху, так
+- Push-группы остаются персистентными, но их число ограничено сверху, так
   что «вечные» группы больше не источник роста.
 - Счётчики (`agent_tokens_total` и др.) сохраняют смысл: merged-серия монотонна
   внутри run, `increase()` по слоту осмыслен.
@@ -318,7 +318,7 @@ subagent:  { runtime, project, slot, agent, subagent }
 
 - Обновить секцию «Metrics reference» (лейблы `slot`, `subagent`, `parent_slot`),
   секцию «именно сессии» и раздел «Migrating» — новый групповой key меняет path
-  PushGateway, старые группы останутся замороженными сериями (та же процедура
+  push-пути, старые группы останутся замороженными сериями (та же процедура
   миграции, что описана для `parent_session`: перечислить и DELETE по
   `session`/`parent_session` сегментам).
 
@@ -360,7 +360,7 @@ subagent:  { runtime, project, slot, agent, subagent }
 
 ### D. Оставить сырые id, но решать «вечность» серий
 
-- Удалять PushGateway-группу при idle (DELETE) и/или ограничивать retention.
+- Удалять push-группу при idle (DELETE) и/или ограничивать retention.
 - Плюс: нулевая смена контракта лейблов.
 - Минус: не убирает рост с числом сессий — серии исторические всё равно остаются,
   объём линейно растёт. Можно делать дополнительно к A/B, но не вместо.

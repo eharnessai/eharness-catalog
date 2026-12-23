@@ -1,4 +1,4 @@
-platform/plugins/agent-run-metrics	ghcr.io/eharnessai/eharness-oss/catalog/agent-run-metrics@sha256:e405e009b1f6007ed3e841b158027f7611c1a06f3a9a79d8f8c96140e2595a63
+platform/plugins/agent-run-metrics	ghcr.io/eharnessai/eharness-oss/catalog/agent-run-metrics@sha256:44444093dcab48489ed8f498d8865a75821810750ba45e02df37f0b3dd050826
 platform/plugins/scaffold	ghcr.io/eharnessai/eharness-oss/catalog/scaffold@sha256:b2c4f1d8ea5d26170300478812aca32de6130247c546c7bb0585a5acfbfddfa1
 platform/plugins/superpowers	ghcr.io/eharnessai/eharness-oss/catalog/superpowers@sha256:f4f8701c018d70b81868cb6e1fb91a21da3f05eec16e79080e6c0b0c2217cdde
 platform/skills/deslop	ghcr.io/eharnessai/eharness-oss/catalog/deslop@sha256:348e3bc04128869e36af4dec2947dd32070b77e551b326f6e87860d3de9de5ac

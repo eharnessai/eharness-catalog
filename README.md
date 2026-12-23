@@ -15,15 +15,18 @@ packaged as OCI artifacts, plus the digest index the installer consumes.
   picks up a re-login on the next push).
 - `digests.txt` — `<key>\t<oci-ref>@sha256:<hex>` per artifact; the installer
   mirrors each artifact to the site registry by digest.
-- `.ci/register-releases.py` — registration script the installer reuses;
-  carries the `artifact_id` receipt contract required by the seed step.
 
 ## How it is used
 
+This repository is data: the digest index, the packaged artifacts and their
+metadata. It carries no publishing logic of its own — the publishing logic
+lives in saas_agent, which reads this tree. A future public CI would run that
+shared saas_agent module, not a script kept here.
+
 The installer takes this repository as the catalog content source: it checks
-compatibility (`digests.txt` at root + `.ci/register-releases.py` with the
-`artifact_id` contract), mirrors every artifact from `digests.txt` to the
-site registry, and registers the releases in the storefront.
+compatibility (`digests.txt` at root), mirrors every artifact from
+`digests.txt` to the site registry, and registers the releases in the
+storefront.
 
 ## How it is updated
 

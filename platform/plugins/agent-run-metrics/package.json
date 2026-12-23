@@ -1,0 +1,7 @@
+{
+  "name": "agent-run-metrics",
+  "version": "0.3.0",
+  "type": "module",
+  "main": "./opencode/plugin.js",
+  "exports": "./opencode/plugin.js"
+}
